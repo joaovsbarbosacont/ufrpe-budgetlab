@@ -27,7 +27,10 @@ class TestRetratoSemAditivo(unittest.TestCase):
 
     def test_numeros_identicos_ao_retrato(self) -> None:
         obtido = calcular_retrato(self.fixture["entradas"])
-        diferencas = iguais(self.fixture["esperado"], json.loads(json.dumps(obtido)))
+        esperado = dict(self.fixture["esperado"])
+        # só NE, item e valor mensal: a quarta coluna congelada é a sugestão contratual, extinta em 01/12/2026
+        esperado["reforco"] = {processo: [linha[:3] for linha in linhas] for processo, linhas in esperado["reforco"].items()}
+        diferencas = iguais(esperado, json.loads(json.dumps(obtido)))
         self.assertEqual(diferencas, [], "\n".join(diferencas[:20]))
 
 

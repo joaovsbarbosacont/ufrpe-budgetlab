@@ -81,8 +81,8 @@ CAMPOS_IDENTIDADE = [
 #: usuário digitar o novo número de empenho (`ne_curta`) daquele exercício. `inicio_execucao_mes`
 #: (1-12, opcional) é o mês do primeiro empenho daquela NE — auto-detectado a partir da base
 #: mensal quando ausente (ver `src.tesouro_execucao_mensal.primeiro_mes_com_empenho_por_ne`),
-#: editável pelo usuário se perceber um erro na detecção; usado só na sugestão inicial do
-#: Relatório de Reforço (`src.necessidade_empenho.necessidade_ate_mes_vigente`).
+#: editável pelo usuário se perceber um erro na detecção; usado ao situar os meses na
+#: "Projeção pela execução" (fonte das sugestões dos relatórios de Reforço e Anulação).
 CAMPOS_EXECUCAO_PADRAO = {
     "ne_curta": None,
     "valor_empenhado_tg": 0.0,

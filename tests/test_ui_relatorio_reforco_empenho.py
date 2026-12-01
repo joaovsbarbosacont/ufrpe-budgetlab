@@ -148,7 +148,25 @@ def _sobra_sintetica() -> pd.DataFrame:
     )
 
 
-def _app_fn(tipo_id: str, processo_key: str, com_sugestao: bool = False) -> None:
+def _falta_sintetica(falta: float = 31500.0) -> pd.DataFrame:
+    """Mesmo formato: a NE 20 com falta (projetado acima do saldo) e a NE 56 fora da projeção."""
+
+    from src.sobra_empenho import COL_PROJETADO, COL_SOBRA
+
+    return pd.DataFrame(
+        {
+            "NE": ["2026NE000020"],
+            "Faixa da sobra": ["—"],
+            "Fornecedor / programa": ["PADPG"],
+            "Saldo do empenho": [100.0],
+            COL_PROJETADO: [100.0 + falta],
+            COL_SOBRA: [0.0],
+            "Observações": [""],
+        }
+    )
+
+
+def _app_fn(tipo_id: str, processo_key: str, com_sugestao: bool = False, falta: float | None = None) -> None:
     """Corpo do app simulado (ver `_renderiza_conteudo`) — `AppTest.from_function` exige uma
     função "executável isoladamente" (sem depender de closures sobre variáveis externas), daí
     receber `tipo_id` (string) em vez do próprio `TipoRelatorio` e os imports todos aqui
@@ -156,22 +174,26 @@ def _app_fn(tipo_id: str, processo_key: str, com_sugestao: bool = False) -> None
 
     from src.relatorio_reforco_empenho import BOLSAS_AUXILIOS, TIPO_ANULACAO, TIPO_REFORCO
     from src.ui_relatorio_reforco_empenho import _render_conteudo_relatorio
-    from tests.test_ui_relatorio_reforco_empenho import _bolsas_sintetico, _sobra_sintetica
+    from tests.test_ui_relatorio_reforco_empenho import _bolsas_sintetico, _falta_sintetica, _sobra_sintetica
 
     tipo = TIPO_REFORCO if tipo_id == "reforco" else TIPO_ANULACAO
     _render_conteudo_relatorio(
         _bolsas_sintetico(), BOLSAS_AUXILIOS, tipo, processo_key, 2026,
-        sugestao_anulacao=_sobra_sintetica() if com_sugestao else None,
+        projecao=_falta_sintetica(falta) if falta is not None else (_sobra_sintetica() if com_sugestao else None),
     )
 
 
-def _renderiza_conteudo(tipo_id: str, processo_key: str = "teste", com_sugestao: bool = False) -> AppTest:
+def _renderiza_conteudo(
+    tipo_id: str, processo_key: str = "teste", com_sugestao: bool = False, falta: float | None = None,
+) -> AppTest:
     """Chama `_render_conteudo_relatorio` diretamente, sem passar pelo dialog/picker (mesma
     técnica de `tests/test_relatorio_reforco_empenho.py` para funções internas) — com dado
     sintético, não depende do cadastro real. `AppTest.from_function` monta um app de uma
     função Python só para este teste, sem precisar de um arquivo `.py` à parte."""
 
-    app = AppTest.from_function(_app_fn, args=(tipo_id, processo_key, com_sugestao), default_timeout=TEMPO_LIMITE_APPTEST)
+    app = AppTest.from_function(
+        _app_fn, args=(tipo_id, processo_key, com_sugestao, falta), default_timeout=TEMPO_LIMITE_APPTEST
+    )
     app.run()
     return app
 
@@ -310,6 +332,120 @@ class TestSugestaoDeAnulacaoNaTela(unittest.TestCase):
         self.assertIn(">—<", html)  # nulo
 
 
+def _campos(app: AppTest, rotulo: str) -> list[str]:
+    return [ti.value for ti in app.text_input if ti.label == rotulo]
+
+
+class TestReforcoPelaProjecaoNaTela(unittest.TestCase):
+    """01/12/2026: o Reforço abre preenchido só com a falta pela projeção; sem projeção, "—" e aviso."""
+
+    def test_abre_preenchido_com_a_falta_e_marca_ne_sem_projecao(self) -> None:
+        app = _renderiza_conteudo("reforco", falta=31500.0)
+
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(_campos(app, "Meses a Empenhar"), ["2,00", "—"])
+        self.assertEqual(_campos(app, "EMPENHAR (R$)"), ["31.500,00", "—"])
+        self.assertEqual(app.metric[0].value, "R$ 31.500,00")
+        self.assertIn("Sugestão de reforço por NE", _html(app))
+        self.assertTrue(any("2026NE000056" in w.value and "sem sugestão" in w.value.lower() for w in app.warning))
+
+    def test_valor_sugerido_e_exato_e_nao_recalculado_pelos_meses(self) -> None:
+        app = _renderiza_conteudo("reforco", falta=1000.0)  # 1.000 ÷ 15.750 = 0,06 meses (0,06 × 15.750 = 945)
+
+        self.assertEqual(_campos(app, "Meses a Empenhar")[0], "0,06")
+        self.assertEqual(_campos(app, "EMPENHAR (R$)")[0], "1.000,00")
+
+    def test_sobra_deixa_o_reforco_zerado_e_aponta_a_anulacao(self) -> None:
+        app = _renderiza_conteudo("reforco", com_sugestao=True)
+
+        self.assertEqual(_campos(app, "EMPENHAR (R$)"), ["0,00", "0,00"])
+        self.assertIn("ver Anulação", _html(app))
+
+    def test_sem_projecao_avisa_e_nao_preenche(self) -> None:
+        app = _renderiza_conteudo("reforco")
+
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(_campos(app, "Meses a Empenhar"), ["—", "—"])
+        self.assertEqual(_campos(app, "EMPENHAR (R$)"), ["—", "—"])
+        self.assertTrue(any("Sugestão de reforço indisponível" in c.value for c in app.caption))
+        self.assertNotIn("Sugestão de reforço por NE", _html(app))
+
+    def test_editar_meses_em_linha_sem_projecao_calcula_o_valor(self) -> None:
+        app = _renderiza_conteudo("reforco")
+        [ti for ti in app.text_input if ti.label == "Meses a Empenhar"][1].set_value("2").run()
+
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(_campos(app, "EMPENHAR (R$)")[1], "5.000,00")
+
+    def test_pdf_recebe_so_o_que_tem_valor_e_meses(self) -> None:
+        from unittest import mock
+
+        import src.ui_relatorio_reforco_empenho as ui
+
+        capturados = []
+
+        def falso(spec, tipo, processo, linhas):
+            capturados.append(linhas.copy())
+            return b"%PDF"
+
+        with mock.patch.object(ui, "gerar_pdf_detalhado", falso):
+            _renderiza_conteudo("reforco", falta=31500.0)
+
+        self.assertEqual(list(capturados[-1]["empenhar"]), [31500.0])
+
+    def test_avisa_valor_digitado_que_ficaria_fora_do_pdf(self) -> None:
+        app = _renderiza_conteudo("reforco")
+        [ti for ti in app.text_input if ti.label == "EMPENHAR (R$)"][0].set_value("100").run()
+
+        self.assertEqual(len(app.exception), 0)
+        self.assertTrue(any("não entra no PDF" in w.value for w in app.warning))
+
+    def test_quadro_escapa_texto_e_soma_o_total(self) -> None:
+        from src.ui_relatorio_reforco_empenho import html_sugestao_reforco
+
+        html = html_sugestao_reforco(
+            pd.DataFrame(
+                {
+                    "ne_curta": ["2026NE000001", "2026NE000002"], "fornecedor": ["A & B <Ltda>", None],
+                    "saldo": [100.0, None], "projetado": [160.0, None], "sugestao": [60.0, None], "sobra": [0.0, None],
+                    "observacoes": ["x", "sem sugestão"],
+                }
+            )
+        )
+        self.assertIn("A &amp; B &lt;Ltda&gt;", html)
+        self.assertIn("60,00", html)
+        self.assertIn("TOTAL", html)
+        self.assertIn(">—<", html)
+
+
+def _app_contratos_fn() -> None:
+    import pandas as pd
+
+    from src.relatorio_reforco_empenho import CONTRATOS_CONTINUOS, TIPO_REFORCO
+    from src.ui_relatorio_reforco_empenho import _render_conteudo_relatorio
+
+    df = pd.DataFrame(
+        {
+            "processo_empenho": ["001370/2026-44"], "fornecedor": ["Brascon"], "unidade_cod": ["SEDE"],
+            "acao_cod": ["20TP"], "ptres": ["169885"], "fonte_cod": ["1000"], "natureza_despesa_cod": ["339039"],
+            "ugr_cod": ["157684"], "pi_cod": ["M20TPG02AXN"], "ne_curta": ["2026NE000101"], "despesa_mensal": [2000.0],
+            "status_contrato": ["ATIVO"], "vigencia_fim": [pd.Timestamp("2026-08-23")],
+        }
+    )
+    _render_conteudo_relatorio(df, CONTRATOS_CONTINUOS, TIPO_REFORCO, "teste", 2026)
+
+
+class TestSituacaoDoContratoNaTela(unittest.TestCase):
+    def test_situacao_e_informada_sem_dizer_que_ajustou_a_sugestao(self) -> None:
+        app = AppTest.from_function(_app_contratos_fn, default_timeout=TEMPO_LIMITE_APPTEST)
+        app.run()
+
+        self.assertEqual(len(app.exception), 0)
+        legendas = [c.value for c in app.caption]
+        self.assertIn("Vigência até 23/08/2026", legendas)
+        self.assertFalse(any("sugestão ajustada" in legenda for legenda in legendas))
+
+
 class TestGradeFeitaAMao(unittest.TestCase):
     """Grade de edição feita à mão (`st.columns` + `st.text_input` mascarado em pt-BR, uma
     célula por widget) que substituiu o `st.data_editor` — ver docstring do módulo sobre o
@@ -317,14 +453,6 @@ class TestGradeFeitaAMao(unittest.TestCase):
     pedido explícito). Testada aqui de verdade (com interação simulada, não só presença de
     widgets), coisa que o `st.data_editor` antigo nunca teve (bloqueado pela limitação de
     `AppTest` com dialogs)."""
-
-    def test_reforco_sugere_valor_inicial_a_partir_de_meses_sugeridos(self) -> None:
-        app = _renderiza_conteudo("reforco")
-
-        self.assertEqual(len(app.exception), 0)
-        meses = [ti for ti in app.text_input if ti.label == "Meses a Empenhar"]
-        self.assertEqual(len(meses), 2)
-        self.assertEqual(meses[0].value, "0,90")
 
     def test_anulacao_comeca_zerada(self) -> None:
         app = _renderiza_conteudo("anulacao")

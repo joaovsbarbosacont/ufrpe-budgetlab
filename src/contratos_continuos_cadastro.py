@@ -30,9 +30,9 @@ execução).
 `meses_no_ano` (pedido explícito, mesmo campo/motivo de `src.bolsas_auxilios_cadastro`): total
 de meses que o contrato é pago no exercício — a maioria é 12 (contrato "contínuo" de verdade),
 mas um contrato que só roda parte do ano (ex.: iniciado no meio do exercício, ou com vigência
-menor que 12 meses) tem menos. Usado em `despesa_anual` (abaixo) e na sugestão "por calendário"
-do Relatório de Reforço (`src.necessidade_empenho.necessidade_ate_mes_vigente`) — sem ele
-(registro anterior a esta correção), cai no padrão de 12, idêntico ao comportamento de antes.
+menor que 12 meses) tem menos. Usado em `despesa_anual` (abaixo) e no custo mensal da projeção
+— sem ele (registro anterior a esta correção), cai no padrão de 12, idêntico ao comportamento de
+antes.
 
 `meses_pagos`/`ultimo_mes_pago` (`src.contratos_pagamentos`) continuam vindo de uma planilha
 separada, cruzada por número de contrato em tempo de render (`com_meses_pagos`) — fora do
@@ -115,8 +115,8 @@ CAMPOS_IDENTIDADE = [
 #: usuário digitar o novo número de empenho (`ne_curta`) daquele exercício. `inicio_execucao_mes`
 #: (1-12, opcional) é o mês do primeiro empenho daquela NE — auto-detectado a partir da base
 #: mensal quando ausente (ver `src.tesouro_execucao_mensal.primeiro_mes_com_empenho_por_ne`),
-#: editável pelo usuário se perceber um erro na detecção; usado só na sugestão inicial do
-#: Relatório de Reforço (`src.necessidade_empenho.necessidade_ate_mes_vigente`).
+#: editável pelo usuário se perceber um erro na detecção; usado ao situar os meses na
+#: "Projeção pela execução" (fonte das sugestões dos relatórios de Reforço e Anulação).
 CAMPOS_EXECUCAO_PADRAO = {
     "ne_curta": None,
     "valor_empenhado": 0.0,

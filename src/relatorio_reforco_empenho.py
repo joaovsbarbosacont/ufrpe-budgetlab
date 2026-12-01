@@ -11,13 +11,18 @@ título/rótulo de coluna/nome de arquivo, nada da estrutura em si). Diferente d
 varia por TIPO de relatório, independente da base — as duas dimensões são ortogonais
 (`gerar_pdf_detalhado`/`gerar_pdf_resumido` recebem as duas).
 
-Anulação de Saldo de Empenho NÃO tem sugestão automática de valor (pedido explícito do
-usuário: "sem sugestão automática — todas as linhas começam zeradas") — diferente do Reforço
-(que sugere a partir de `meses_a_empenhar`/"por calendário"), quem emite decide quanto anular
-linha a linha. Essa escolha vive na camada de UI (`src/ui_relatorio_reforco_empenho.py`, seed
-de `st.session_state`), não aqui — `linhas_para_processo` continua calculando
-`meses_sugeridos` do mesmo jeito para as duas bases; a UI é quem decide se usa isso (Reforço)
-ou ignora e começa em zero (Anulação).
+SUGESTÃO SOMENTE PELA PROJEÇÃO (01/12/2026, pedido do usuário; desenho em
+`docs/superpowers/specs/2026-12-01-reforco-pela-projecao-design.md`): o Reforço sugere, por NE,
+`despesa projetada até dezembro pela execução − saldo do empenho`, quando positivo
+(`sobra_empenho.sugestao_reforco_por_ne`, sobre a mesma tabela da Anulação). Quando negativo, o
+Reforço fica zerado e o valor vai para a sugestão de Anulação. A conta anterior (custo contratual até o
+mês vigente − empenhado, com reserva empenhado − liquidado) deixou de existir. O total da NE é
+dividido entre as linhas dela proporcionalmente ao valor mensal (`ratear_pela_projecao`). Sem
+projeção, a sugestão é nula — nunca zero.
+
+Anulação de Saldo de Empenho continua com a tabela começando zerada (pedido explícito anterior) e a
+sugestão por NE num quadro à parte, aceita só por clique (`aceitar_sugestao_nas_linhas`). A semente dos
+campos de cada tipo vive na camada de UI (`src/ui_relatorio_reforco_empenho.py`).
 
 Os DOIS modelos de PDF em uso (ver histórico da conversa para os PDFs de referência — dois
 modelos distintos, os dois precisam ser emitidos, para os dois tipos de relatório):
@@ -38,24 +43,20 @@ modelos distintos, os dois precisam ser emitidos, para os dois tipos de relatór
     relação ao modelo detalhado).
 
 Não lê planilha, não é interface — recebe o DataFrame já normalizado de
-`ler_bolsas_auxilios`/`ler_contratos_continuos` (com `meses_a_empenhar` já calculado por
-`necessidade_empenho.py`).
+`ler_bolsas_auxilios`/`ler_contratos_continuos` e a tabela da projeção (`sobra_empenho.sobra_por_ne`).
 
-"Meses a empenhar" E "Empenhar (R$)" são editáveis por linha, os dois (pedido explícito) — o
-valor sugerido inicial vem de `meses_a_empenhar` (execução: empenhado − liquidado) OU, quando o
-mês de início da execução é conhecido, da sugestão "por calendário" (pedido explícito:
-"parametrize o sistema para que ele fique pronto para empenhar o que falta para o mês
-vigente" — ver `necessidade_ate_mes_vigente`/`_com_sugestao_por_calendario`); de qualquer
-forma, cada linha pode ser ajustada livremente antes de gerar o relatório (a edição em si mora
-em `st.session_state`, na página, não aqui). Editar "Meses a Empenhar" recalcula "Empenhar
-(R$)" (= meses × valor mensal) e sempre vence sobre um valor digitado direto antes; editar
-"Empenhar (R$)" direto fica valendo como está até a próxima edição de "Meses a Empenhar" na
-mesma linha.
+"Meses a empenhar" E "Empenhar (R$)" são editáveis por linha, os dois (pedido explícito). O valor
+inicial é o da projeção (exato) e os meses são esse valor ÷ valor mensal; cada linha pode ser ajustada
+livremente antes de gerar o relatório (a edição em si mora em `st.session_state`, na página, não
+aqui). Editar "Meses a Empenhar" recalcula "Empenhar (R$)" (= meses × valor mensal) e sempre vence
+sobre um valor digitado direto antes; editar "Empenhar (R$)" direto fica valendo como está até a
+próxima edição de "Meses a Empenhar" na mesma linha.
 
 Contrato público:
     EspecificacaoRelatorio (dataclass) — BOLSAS_AUXILIOS / CONTRATOS_CONTINUOS, prontas
     TipoRelatorio (dataclass) — TIPO_REFORCO / TIPO_ANULACAO, prontos
-    linhas_para_processo(df, spec, processo, ano_referencia) -> pd.DataFrame
+    linhas_para_processo(df, spec, processo, ano_referencia, projecao=None) -> pd.DataFrame
+    ratear_pela_projecao(linhas, projecao) -> pd.DataFrame
     excluir_linhas_zeradas(linhas) -> pd.DataFrame
     gerar_pdf_detalhado(spec, tipo, processo, linhas) -> bytes
     gerar_pdf_resumido(spec, tipo, processo, linhas) -> bytes
@@ -77,14 +78,13 @@ from datetime import date
 
 from src.contratos_aditivos import (
     aditivos_do_registro,
-    custo_mensal,
     dia_de_referencia,
     rateio_vigente_em,
-    serie_valor_mensal,
     valor_vigente_em,
     vigencia_efetiva,
 )
-from src.necessidade_empenho import descricao_vigencia, meses_vigentes_no_exercicio, necessidade_ate_mes_vigente
+from src.necessidade_empenho import descricao_vigencia
+from src.sobra_empenho import sugestao_reforco_por_ne
 
 
 @dataclass(frozen=True)
@@ -111,47 +111,23 @@ class EspecificacaoRelatorio:
     #: própria linha, com `valor_mensal = despesa_mensal do contrato × percentual do item`.
     #: Ausente em Bolsas e Auxílios (uma NE == um programa, sempre um item só).
     coluna_itens: str | None = None
-    #: colunas opcionais para a sugestão inicial "por calendário" (pedido explícito: "fique
-    #: pronto para empenhar o que falta para o mês vigente") — valor já empenhado autoritativo
-    #: (Execução Anual quando disponível, cadastro como reserva; a página monta essa coluna
-    #: antes de chamar `render_botao_relatorio`) e o mês (1-12) do primeiro empenho daquela NE.
-    #: Sem as duas, `linhas_para_processo` cai de volta pra `meses_a_empenhar` (execução:
-    #: empenhado − liquidado) — ver `necessidade_ate_mes_vigente`.
-    coluna_valor_empenhado: str | None = None
-    coluna_inicio_execucao: str | None = None
     #: coluna com o saldo autoritativo da NE (Execução Mensal, com o valor colado na planilha
-    #: como reserva — mesmo padrão de fallback de `coluna_valor_empenhado`; a página monta essa
-    #: coluna antes de chamar `render_botao_relatorio`, ver `app_pages/bolsas_auxilios.py`/
+    #: como reserva; a página monta essa coluna antes de chamar
+    #: `render_botao_relatorio`, ver `app_pages/bolsas_auxilios.py`/
     #: `app_pages/contratos_continuos.py`). Pedido explícito: evidenciar o saldo do empenho na
     #: tela do relatório, junto do valor mensal, pra quem emite decidir quanto reforçar/anular
     #: com o dado à vista, sem precisar sair do pop-up. Sempre no nível da NE, nunca rateado por
-    #: item de licitação (mesmo critério de `meses_sugeridos`, ver `_linha_base` — a liquidação
-    #: não é dividida por item).
+    #: item de licitação (a liquidação não é dividida por item).
     coluna_saldo: str | None = None
-    #: coluna com o total de meses que o item é pago no exercício (cadastro nativo de Bolsas,
-    #: `meses_no_ano` — ausente em Contratos Contínuos, que não tem esse conceito, sempre
-    #: `None` pra essa base). Teto de `meses_sugeridos` na sugestão "por calendário" (pedido
-    #: explícito, corrige bug real relatado pelo usuário: sem esse teto, uma bolsa "parcela
-    #: única" já paga por completo continuava sugerindo reforço só porque o calendário já tinha
-    #: passado vários meses desde o início da execução — ver
-    #: `necessidade_ate_mes_vigente`/`_com_sugestao_por_calendario`).
-    coluna_meses_no_ano: str | None = None
-    #: colunas opcionais de status do contrato e fim da vigência (Contratos Contínuos; ausentes em
-    #: Bolsas e Auxílios) — pedido explícito, 02/10/2026: contrato SUSPENSO, vencido ou com a
-    #: vigência encerrada começa com sugestão zerada, e a vigência limita os meses sugeridos
-    #: (`_com_limite_de_vigencia`). Só a sugestão inicial muda; a edição por linha segue livre.
+    #: colunas opcionais de status do contrato, fim da vigência, início da execução e data da suspensão
+    #: (Contratos Contínuos; ausentes em Bolsas e Auxílios) — só descrevem a situação do contrato na
+    #: tela (`_com_situacao`); quem as considera no valor sugerido é a própria projeção.
     coluna_status: str | None = None
     coluna_vigencia_fim: str | None = None
-    #: coluna opcional com o início da execução por DATA (Contratos Contínuos; pedido explícito,
-    #: 02/10/2026): o mês inicial da sugestão "por calendário" passa a ser proporcional aos dias, e
-    #: a data manda sobre o mês de início (`coluna_inicio_execucao`).
     coluna_inicio_data: str | None = None
-    #: coluna opcional com a data da suspensão (Contratos Contínuos; pedido explícito, 06/10/2026):
-    #: contrato SUSPENSO com data conta só até a véspera dela; sem data, sugestão zerada como antes.
     coluna_data_suspensao: str | None = None
     #: coluna opcional com a lista de aditivos do contrato (Contratos Contínuos; 06/10/2026): o valor
-    #: mensal da linha passa a ser o VIGENTE e o rateio dos itens o vigente; a sugestão "por calendário"
-    #: percorre o custo mês a mês (`_pesos`) em vez de multiplicar um valor único.
+    #: mensal da linha passa a ser o VIGENTE e o rateio dos itens o vigente.
     coluna_aditivos: str | None = None
     #: colunas opcionais "Nº CONTRATO" e "CNPJ/CPF FORNEC" do modelo detalhado (cabeçalho do PDF de
     #: referência da PROPLAD) — só existem em Contratos Contínuos; em Bolsas saem em branco.
@@ -165,10 +141,7 @@ BOLSAS_AUXILIOS = EspecificacaoRelatorio(
     coluna_processo="processo",
     coluna_item_despesa="programa_bolsa",
     coluna_valor_mensal="valor_mensal",
-    coluna_valor_empenhado="valor_empenhado_autoritativo",
-    coluna_inicio_execucao="inicio_execucao_efetivo",
     coluna_saldo="saldo_autoritativo",
-    coluna_meses_no_ano="meses_no_ano",
 )
 
 CONTRATOS_CONTINUOS = EspecificacaoRelatorio(
@@ -178,10 +151,7 @@ CONTRATOS_CONTINUOS = EspecificacaoRelatorio(
     coluna_item_despesa="fornecedor",
     coluna_valor_mensal="despesa_mensal",
     coluna_itens="itens",
-    coluna_valor_empenhado="valor_empenhado_autoritativo",
-    coluna_inicio_execucao="inicio_execucao_efetivo",
     coluna_saldo="saldo_autoritativo",
-    coluna_meses_no_ano="meses_no_ano",
     coluna_status="status_contrato",
     coluna_vigencia_fim="vigencia_fim",
     coluna_inicio_data="inicio_execucao_data",
@@ -265,14 +235,12 @@ def processos_disponiveis(df: pd.DataFrame, spec: EspecificacaoRelatorio) -> lis
 _COLUNAS_LINHAS = [
     "processo", "item_despesa", "item_despesa_base", "unidade_cod", "acao_cod", "ptres",
     "fonte_cod", "natureza_despesa_cod", "ugr_cod", "pi_cod", "ne_curta", "valor_mensal",
-    "saldo", "meses_sugeridos", "item_licitacao", "contrato", "cnpj_cpf",
+    "saldo", "meses_sugeridos", "valor_sugerido", "item_licitacao", "contrato", "cnpj_cpf",
 ]
 
-#: colunas intermediárias, usadas só por `_com_sugestao_por_calendario` — descartadas do
-#: resultado final de `linhas_para_processo` (ver docstring de `coluna_valor_empenhado`).
-_COLUNAS_CALENDARIO = [
-    "_valor_empenhado_item", "_inicio_execucao_mes", "_meses_no_ano", "_status_contrato", "_vigencia_fim",
-    "_inicio_execucao_data", "_data_suspensao", "_pesos", "_custo_item", "_situacao_aditivo",
+#: colunas intermediárias, usadas só por `_com_situacao` — descartadas do resultado final.
+_COLUNAS_SITUACAO = [
+    "_status_contrato", "_vigencia_fim", "_inicio_execucao_data", "_data_suspensao", "_situacao_aditivo",
 ]
 
 
@@ -289,16 +257,13 @@ def _linha_base(linha: pd.Series, spec: EspecificacaoRelatorio) -> dict:
         "ugr_cod": linha["ugr_cod"],
         "pi_cod": linha["pi_cod"],
         "ne_curta": linha["ne_curta"],
-        # saldo, igual a meses_sugeridos logo abaixo, é sempre no nível da NE inteira — nunca
-        # rateado por item (a liquidação não é dividida por item, ver docstring de
-        # `coluna_itens`/`coluna_saldo`), mesmo valor repetido em toda linha expandida do mesmo
-        # contrato.
+        # saldo é sempre no nível da NE inteira — nunca rateado por item (a liquidação não é dividida
+        # por item, ver docstring de `coluna_itens`/`coluna_saldo`), mesmo valor repetido em toda
+        # linha expandida do mesmo contrato.
         "saldo": linha.get(spec.coluna_saldo) if spec.coluna_saldo else None,
-        # meses_sugeridos é sempre no nível da NE (liquidação não é dividida por item, ver
-        # docstring de `coluna_itens`) — igual em toda linha expandida do mesmo contrato. Pode
-        # ser substituído pela sugestão "por calendário" logo abaixo, ver
-        # `_com_sugestao_por_calendario`.
-        "meses_sugeridos": linha["meses_a_empenhar"],
+        # preenchidos por `ratear_pela_projecao`; sem projeção ficam nulos.
+        "meses_sugeridos": None,
+        "valor_sugerido": None,
         "item_licitacao": None,
         # "ITEM DE DESPESA" sem o sufixo "— Item N" — usado só pelo modelo detalhado do PDF
         # (`gerar_pdf_detalhado`), que já tem "ITEM LIC." como coluna própria (pedido
@@ -306,17 +271,10 @@ def _linha_base(linha: pd.Series, spec: EspecificacaoRelatorio) -> dict:
         # tela e o modelo resumido (sem essa coluna) continuam usando `item_despesa` (com
         # sufixo) — ver `_linhas_expandidas_por_item`.
         "item_despesa_base": None,
-        "_valor_empenhado_item": linha.get(spec.coluna_valor_empenhado) if spec.coluna_valor_empenhado else None,
-        "_inicio_execucao_mes": linha.get(spec.coluna_inicio_execucao) if spec.coluna_inicio_execucao else None,
-        # meses_no_ano, como saldo/meses_sugeridos acima, nunca é rateado por item — é o total
-        # de meses que o CONTRATO/NE inteiro é pago no exercício, não do item de licitação.
-        "_meses_no_ano": linha.get(spec.coluna_meses_no_ano) if spec.coluna_meses_no_ano else None,
         "_status_contrato": linha.get(spec.coluna_status) if spec.coluna_status else None,
         "_vigencia_fim": linha.get(spec.coluna_vigencia_fim) if spec.coluna_vigencia_fim else None,
         "_inicio_execucao_data": linha.get(spec.coluna_inicio_data) if spec.coluna_inicio_data else None,
         "_data_suspensao": linha.get(spec.coluna_data_suspensao) if spec.coluna_data_suspensao else None,
-        "_pesos": None,
-        "_custo_item": None,
         "_situacao_aditivo": None,
     }
 
@@ -329,9 +287,7 @@ def _linhas_expandidas_por_item(
     contrato/NE), só aqui na hora do relatório: `valor_mensal` do item é o valor mensal do
     contrato inteiro rateado pelo percentual daquele item. "Fornecedor" vira
     "Fornecedor — Item N" só quando o contrato tem mais de um item (senão o número só
-    acrescentaria ruído a uma informação que já é óbvia). `_valor_empenhado_item` (usado só
-    pela sugestão "por calendário") é rateado pelo mesmo percentual, mesmo critério de
-    `valor_mensal`."""
+    acrescentaria ruído a uma informação que já é óbvia)."""
 
     linhas = []
     for _, linha in filtrado.iterrows():
@@ -355,11 +311,6 @@ def _linhas_expandidas_por_item(
             base["valor_mensal"] = (
                 float(valor_mensal_total) * percentual / 100 if pd.notna(valor_mensal_total) else float("nan")
             )
-            valor_empenhado_total = base["_valor_empenhado_item"]
-            base["_valor_empenhado_item"] = (
-                float(valor_empenhado_total) * percentual / 100
-                if valor_empenhado_total is not None and pd.notna(valor_empenhado_total) else None
-            )
             linhas.append(base)
     return linhas
 
@@ -370,9 +321,8 @@ def _linhas_do_contrato_com_aditivos(
 ) -> list[dict]:
     """Linhas de um contrato COM aditivos (06/10/2026): uma por item do rateio vigente no dia de referência
     (hoje limitado ao exercício); `valor_mensal` = valor vigente do contrato × percentual vigente do item;
-    `_pesos` = série mensal do item ÷ valor vigente do item (NaN se o vigente é nulo ou zero);
-    `_custo_item` = custo do exercício do item (`custo_mensal`, com a vigência efetiva); `_vigencia_fim` =
-    vigência efetiva; `_situacao_aditivo` = "<nº> desde <data>" (+ " (previsto)") do aditivo que define o valor."""
+    `_vigencia_fim` = vigência efetiva; `_situacao_aditivo` = "<nº> desde <data>" (+ " (previsto)") do
+    aditivo que define o valor."""
 
     dia_ref = dia_de_referencia(ano_referencia, hoje)
     despesa_total = linha[spec.coluna_valor_mensal]
@@ -390,173 +340,118 @@ def _linhas_do_contrato_com_aditivos(
         percentual = float(item["percentual"])
         numero = int(item["numero"])
         valor_item = float("nan") if valor_vigente is None else valor_vigente * percentual / 100
-        serie = serie_valor_mensal(despesa_total, aditivos, ano_referencia, numero_item=numero, itens_base=itens_base)
-        usa_pesos = not pd.isna(valor_item) and valor_item != 0
-        pesos = [(valor / valor_item) if usa_pesos else float("nan") for valor in serie]
-        custo = custo_mensal(
-            despesa_total, aditivos, ano_referencia,
-            status=linha.get(spec.coluna_status) if spec.coluna_status else None,
-            vigencia_fim=linha.get(spec.coluna_vigencia_fim) if spec.coluna_vigencia_fim else None,
-            inicio=linha.get(spec.coluna_inicio_data) if spec.coluna_inicio_data else None,
-            data_suspensao=linha.get(spec.coluna_data_suspensao) if spec.coluna_data_suspensao else None,
-            meses_no_ano=linha.get(spec.coluna_meses_no_ano) if spec.coluna_meses_no_ano else None,
-            numero_item=numero, itens_base=itens_base,
-        )
         base = _linha_base(linha, spec)
         base["item_despesa"] = f"{rotulo_base} — Item {numero}" if varios else rotulo_base
         base["item_despesa_base"] = rotulo_base
         base["item_licitacao"] = numero
         base["valor_mensal"] = valor_item
-        valor_empenhado_total = base["_valor_empenhado_item"]
-        base["_valor_empenhado_item"] = (
-            float(valor_empenhado_total) * percentual / 100
-            if valor_empenhado_total is not None and pd.notna(valor_empenhado_total) else None
-        )
         base["_vigencia_fim"] = vigencia_ef
-        base["_pesos"] = pesos
-        base["_custo_item"] = float("nan") if any(pd.isna(v) for v in custo) else float(sum(custo))
         base["_situacao_aditivo"] = situacao
         linhas.append(base)
     return linhas
 
 
-def _inicio_efetivo_por_data(resultado: pd.DataFrame, ano_referencia: int) -> tuple[pd.Series, pd.Series | None]:
-    """(mês de início, fração do primeiro mês) da sugestão "por calendário". O início por DATA
-    (`_inicio_execucao_data`, informado pelo usuário) manda sobre o mês (`_inicio_execucao_mes`,
-    manual ou auto-detectado): no exercício → mês da data e fração = dias de execução ÷ dias do
-    mês; em ano anterior → janeiro, mês cheio; em ano posterior → nada decorrido (mês 13). Sem a
-    coluna ou sem data em nenhuma linha, devolve o mês de sempre e `None` (mês inicial cheio)."""
-
-    meses = resultado["_inicio_execucao_mes"]
-    if "_inicio_execucao_data" not in resultado.columns:
-        return meses, None
-    datas = pd.to_datetime(resultado["_inicio_execucao_data"], errors="coerce")
-    tem_data = datas.notna()
-    if not tem_data.any():
-        return meses, None
-
-    mes_da_data = pd.Series(float("nan"), index=resultado.index)
-    fracao = pd.Series(1.0, index=resultado.index)
-    no_exercicio = tem_data & (datas.dt.year == ano_referencia)
-    mes_da_data[no_exercicio] = datas[no_exercicio].dt.month
-    dias_do_mes = datas[no_exercicio].dt.days_in_month
-    fracao[no_exercicio] = (dias_do_mes - datas[no_exercicio].dt.day + 1) / dias_do_mes
-    mes_da_data[tem_data & (datas.dt.year < ano_referencia)] = 1.0
-    mes_da_data[tem_data & (datas.dt.year > ano_referencia)] = 13.0
-    return mes_da_data.where(tem_data, pd.to_numeric(meses, errors="coerce")), fracao
-
-
-def _com_sugestao_por_calendario(
-    resultado: pd.DataFrame, ano_referencia: int, descartar_intermediarias: bool = True, hoje: date | None = None,
-) -> pd.DataFrame:
-    """Substitui `meses_sugeridos` pela sugestão "por calendário" (pedido explícito: "fique
-    pronto para empenhar o que falta para o mês vigente" — ver
-    `necessidade_ate_mes_vigente`) em toda linha com mês de início conhecido; linha sem
-    início conhecido mantém `meses_sugeridos` como estava (execução: empenhado − liquidado).
-    As colunas intermediárias (`_COLUNAS_CALENDARIO`) nunca aparecem no resultado final.
-
-    `ano_referencia` é o exercício do cadastro em tela (não necessariamente o ano corrente do
-    calendário) — repassado a `necessidade_ate_mes_vigente` para não misturar o mês real de
-    hoje com um `inicio_execucao_mes` de um exercício diferente (ver docstring de lá).
-
-    `_meses_no_ano` (teto da sugestão, pedido explícito — ver docstring de
-    `coluna_meses_no_ano`) é sempre repassado como Series, mesmo em Contratos Contínuos (sem
-    esse conceito): fica inteira `NA` nesse caso, e `Series.clip(upper=NA)` não recorta nada
-    (NaN no limite = sem limite), então o comportamento de lá não muda."""
-
-    if resultado.empty or "_inicio_execucao_mes" not in resultado.columns:
-        return resultado.drop(columns=_COLUNAS_CALENDARIO, errors="ignore") if descartar_intermediarias else resultado
-
-    inicio_mes, fracao_primeiro_mes = _inicio_efetivo_por_data(resultado, ano_referencia)
-    meses_calendario, _ = necessidade_ate_mes_vigente(
-        resultado["valor_mensal"], resultado["_valor_empenhado_item"], inicio_mes,
-        ano_referencia, hoje=hoje, meses_no_ano=resultado["_meses_no_ano"], fracao_primeiro_mes=fracao_primeiro_mes,
-        pesos_mensais=resultado["_pesos"] if "_pesos" in resultado.columns else None,
-    )
-    resultado["meses_sugeridos"] = meses_calendario.where(meses_calendario.notna(), resultado["meses_sugeridos"])
-    return resultado.drop(columns=_COLUNAS_CALENDARIO, errors="ignore") if descartar_intermediarias else resultado
-
-
-def _com_limite_de_vigencia(resultado: pd.DataFrame, ano_referencia: int) -> pd.DataFrame:
-    """Limita `meses_sugeridos` pela vigência/status do contrato (pedido explícito, 02/10/2026) e
-    acrescenta `situacao_vigencia` (texto para a tela; nulo quando nada limita). Mesma regra da
-    Necessidade de Empenho (`meses_vigentes_no_exercicio`): SUSPENSO sem data de suspensão, VENCIDO
-    sem data, ou vigência encerrada antes do exercício → sugestão 0 (zero declarado, não nulo);
-    SUSPENSO com data → limitado até a véspera da suspensão (06/10/2026); vigência que acaba no
-    exercício → a sugestão não passa de (meses vigentes − meses já empenhados), o mês final
-    proporcional. Sugestão nula continua nula (sem dado), salvo quando o contrato não está vigente.
-    Sem as colunas de status/vigência (Bolsas e Auxílios) nada muda. Só a sugestão inicial é
-    afetada: a edição por linha na tela segue livre."""
+def _com_situacao(resultado: pd.DataFrame, ano_referencia: int) -> pd.DataFrame:
+    """Acrescenta `situacao_vigencia` (texto para a tela: status, vigência, início da execução e aditivo
+    que define o valor; nulo quando nada há a informar). Não muda nenhum valor. Sem as colunas de
+    status/vigência (Bolsas e Auxílios) fica nulo."""
 
     resultado["situacao_vigencia"] = pd.Series(dtype=object)
     if resultado.empty or "_status_contrato" not in resultado.columns:
         return resultado
 
-    inicios = (
-        resultado["_inicio_execucao_data"] if "_inicio_execucao_data" in resultado.columns
-        else pd.Series(pd.NaT, index=resultado.index)
-    )
-    suspensoes = (
-        resultado["_data_suspensao"] if "_data_suspensao" in resultado.columns
-        else pd.Series(pd.NaT, index=resultado.index)
-    )
-    quadras = list(zip(resultado["_status_contrato"], resultado["_vigencia_fim"], inicios, suspensoes))
-    vigentes = pd.Series(
-        [meses_vigentes_no_exercicio(status, fim, ano_referencia, inicio, suspensao) for status, fim, inicio, suspensao in quadras],
-        index=resultado.index, dtype="float64",
-    )
-    situacoes_aditivo = (
-        resultado["_situacao_aditivo"] if "_situacao_aditivo" in resultado.columns
-        else pd.Series(None, index=resultado.index, dtype=object)
-    )
-    resultado["situacao_vigencia"] = pd.Series(
-        [
-            " · ".join(parte for parte in (descricao_vigencia(status, fim, ano_referencia, inicio, suspensao), aditivo) if isinstance(parte, str)) or None
-            for (status, fim, inicio, suspensao), aditivo in zip(quadras, situacoes_aditivo)
-        ],
-        index=resultado.index, dtype=object,
-    )
-    valor_mensal = pd.to_numeric(resultado["valor_mensal"], errors="coerce").replace(0, float("nan"))
-    ja_empenhados = (pd.to_numeric(resultado["_valor_empenhado_item"], errors="coerce") / valor_mensal).fillna(0.0)
-    teto = (vigentes - ja_empenhados).clip(lower=0)
-    if "_custo_item" in resultado.columns:  # com aditivos: o teto sai do custo do item, em meses do valor vigente
-        custo_item = pd.to_numeric(resultado["_custo_item"], errors="coerce")
-        empenhado_item = pd.to_numeric(resultado["_valor_empenhado_item"], errors="coerce").fillna(0.0)
-        teto_aditivo = ((custo_item - empenhado_item) / valor_mensal).clip(lower=0)
-        teto = teto.where(custo_item.isna(), teto_aditivo)
-    sugerido = pd.to_numeric(resultado["meses_sugeridos"], errors="coerce")
-    limitado = pd.concat([sugerido, teto], axis=1).min(axis=1).where(sugerido.notna())
-    resultado["meses_sugeridos"] = sugerido.where(vigentes.isna(), limitado).where(vigentes != 0, 0.0)
+    def coluna(nome: str, vazio: object) -> pd.Series:
+        return resultado[nome] if nome in resultado.columns else pd.Series(vazio, index=resultado.index)
+
+    textos = []
+    for status, fim, inicio, suspensao, aditivo in zip(
+        resultado["_status_contrato"], resultado["_vigencia_fim"], coluna("_inicio_execucao_data", pd.NaT),
+        coluna("_data_suspensao", pd.NaT), coluna("_situacao_aditivo", None),
+    ):
+        partes = (descricao_vigencia(status, fim, ano_referencia, inicio, suspensao), aditivo)
+        textos.append(" · ".join(parte for parte in partes if isinstance(parte, str)) or None)
+    resultado["situacao_vigencia"] = pd.Series(textos, index=resultado.index, dtype=object)
+    return resultado
+
+
+def _meses_do_valor(valor: float, valor_mensal: object) -> float:
+    """Meses que acompanham um valor sugerido (`valor ÷ valor mensal`, 2 casas): zero para valor zero; senão no
+    mínimo 0,01, porque `excluir_linhas_zeradas` tira do PDF a linha com meses zero; sem valor mensal, 1,00."""
+
+    if valor == 0:
+        return 0.0
+    if pd.isna(valor_mensal) or float(valor_mensal) <= 0:
+        return 1.0
+    return max(0.01, round(valor / float(valor_mensal), 2))
+
+
+def _em_centavos_proporcionais(total: float, pesos: list[float]) -> list[float]:
+    """Divide `total` proporcionalmente aos `pesos`, em centavos inteiros que somam exatamente o total (os centavos
+    que sobram vão para as maiores frações). Peso nulo ou negativo, ou soma zero: tudo na primeira posição."""
+
+    if any(pd.isna(peso) or peso < 0 for peso in pesos) or sum(pesos) <= 0:
+        return [total] + [0.0] * (len(pesos) - 1)
+    centavos = round(total * 100)
+    exatos = [centavos * peso / sum(pesos) for peso in pesos]
+    partes = [int(exato + 1e-9) for exato in exatos]
+    por_fracao = sorted(range(len(pesos)), key=lambda i: exatos[i] - partes[i], reverse=True)
+    for i in por_fracao[: centavos - sum(partes)]:
+        partes[i] += 1
+    return [parte / 100 for parte in partes]
+
+
+def ratear_pela_projecao(linhas: pd.DataFrame, projecao: pd.DataFrame | None) -> pd.DataFrame:
+    """Cópia de `linhas` com `valor_sugerido` e `meses_sugeridos` vindos SOMENTE da projeção (`projecao`: saída de
+    `sobra_empenho.sobra_por_ne`; `None` = projeção indisponível). O total de cada NE (`sugestao_reforco_por_ne`) é
+    dividido entre as linhas dela em `linhas`, proporcional ao valor mensal — nos itens de licitação, o percentual
+    vigente. NE sem sugestão (sem projeção, saldo desconhecido, fora da projeção) fica nula, nunca zero. Não altera
+    as entradas."""
+
+    resultado = linhas.reset_index(drop=True).copy()
+    valores = [float("nan")] * len(resultado)
+    meses = [float("nan")] * len(resultado)
+    sugestao = sugestao_reforco_por_ne(projecao, resultado["ne_curta"].dropna())
+    totais = {str(linha.ne_curta): linha.sugestao for linha in sugestao.itertuples()}
+    for ne, grupo in resultado.groupby(resultado["ne_curta"].astype(str), sort=False):
+        total = totais.get(ne)
+        if total is None or pd.isna(total):
+            continue
+        mensais = pd.to_numeric(grupo["valor_mensal"], errors="coerce").tolist()
+        for posicao, valor, mensal in zip(grupo.index, _em_centavos_proporcionais(float(total), mensais), mensais):
+            valores[posicao] = valor
+            meses[posicao] = _meses_do_valor(valor, mensal)
+    resultado["valor_sugerido"] = pd.Series(valores, index=resultado.index, dtype="float64")
+    resultado["meses_sugeridos"] = pd.Series(meses, index=resultado.index, dtype="float64")
     return resultado
 
 
 def linhas_para_processo(
     df: pd.DataFrame, spec: EspecificacaoRelatorio, processo: str, ano_referencia: int, hoje: date | None = None,
+    projecao: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Linhas do processo escolhido, no esquema comum do relatório (independente da base de
-    origem) — `meses_sugeridos` vem de `meses_a_empenhar` (já calculado na leitura da base),
-    ponto de partida para a edição por linha na página, não o valor final. Linhas sem NE
-    reconhecível ficam de fora — não há empenho para reforçar (a bolsa/contrato ainda não foi
-    empenhado), mesmo critério de `processos_disponiveis`.
+    origem). Linhas sem NE reconhecível ficam de fora — não há empenho para reforçar (a bolsa/contrato
+    ainda não foi empenhado), mesmo critério de `processos_disponiveis`.
 
-    `ano_referencia` é o exercício do cadastro em tela — ver docstring de
-    `_com_sugestao_por_calendario`/`necessidade_ate_mes_vigente`.
+    `projecao` (saída de `sobra_empenho.sobra_por_ne`) é a ÚNICA fonte de `valor_sugerido` e
+    `meses_sugeridos` (`ratear_pela_projecao`) — ponto de partida para a edição por linha na página, não
+    o valor final; sem ela os dois ficam nulos. NE presente em mais de um processo tem o total dividido
+    entre todas as linhas com processo, para não ser pedido duas vezes.
+
+    `ano_referencia` é o exercício do cadastro em tela (descrição da vigência e aditivo vigente).
 
     Um contrato pode virar mais de uma linha aqui — um item de licitação por linha (ver
     `_linhas_expandidas_por_item`/`coluna_itens`), cada uma com o valor mensal do contrato
     rateado pelo percentual daquele item, nunca agregados nem colapsados: o relatório precisa
     mostrar o valor a empenhar de cada item separadamente (pedido explícito). Em Bolsas e
-    Auxílios (sem `coluna_itens`), continua uma linha por processo/NE, sem expansão.
+    Auxílios (sem `coluna_itens`), continua uma linha por processo/NE, sem expansão."""
 
-    `meses_sugeridos` pode ser substituído pela sugestão "por calendário" quando o mês de
-    início da execução é conhecido — ver `_com_sugestao_por_calendario`/
-    `necessidade_ate_mes_vigente` (pedido explícito, só afeta a sugestão inicial)."""
-
-    filtrado = df[(df[spec.coluna_processo] == processo) & df["ne_curta"].notna()]
+    nes_do_processo = df.loc[df[spec.coluna_processo] == processo, "ne_curta"].dropna()
+    filtrado = df[df["ne_curta"].isin(nes_do_processo) & df[spec.coluna_processo].notna()]
 
     if spec.coluna_itens and spec.coluna_itens in filtrado.columns:
         resultado = pd.DataFrame(
-            _linhas_expandidas_por_item(filtrado, spec, ano_referencia, hoje), columns=[*_COLUNAS_LINHAS, *_COLUNAS_CALENDARIO]
+            _linhas_expandidas_por_item(filtrado, spec, ano_referencia, hoje), columns=[*_COLUNAS_LINHAS, *_COLUNAS_SITUACAO]
         )
     else:
         resultado = pd.DataFrame(
@@ -587,23 +482,12 @@ def linhas_para_processo(
                     filtrado[spec.coluna_saldo]
                     if spec.coluna_saldo and spec.coluna_saldo in filtrado.columns else pd.NA
                 ),
-                "meses_sugeridos": filtrado["meses_a_empenhar"],
+                "meses_sugeridos": float("nan"),
+                "valor_sugerido": float("nan"),
                 # sem `coluna_itens` (Bolsas e Auxílios) não há número de item — coluna
                 # presente mas sempre nula, pro esquema ficar igual ao de Contratos Contínuos
                 # (`gerar_pdf_detalhado` lê essa coluna pelas duas bases).
                 "item_licitacao": pd.NA,
-                "_valor_empenhado_item": (
-                    filtrado[spec.coluna_valor_empenhado]
-                    if spec.coluna_valor_empenhado and spec.coluna_valor_empenhado in filtrado.columns else pd.NA
-                ),
-                "_inicio_execucao_mes": (
-                    filtrado[spec.coluna_inicio_execucao]
-                    if spec.coluna_inicio_execucao and spec.coluna_inicio_execucao in filtrado.columns else pd.NA
-                ),
-                "_meses_no_ano": (
-                    filtrado[spec.coluna_meses_no_ano]
-                    if spec.coluna_meses_no_ano and spec.coluna_meses_no_ano in filtrado.columns else pd.NA
-                ),
                 "_status_contrato": (
                     filtrado[spec.coluna_status]
                     if spec.coluna_status and spec.coluna_status in filtrado.columns else pd.NA
@@ -622,9 +506,9 @@ def linhas_para_processo(
                 ),
             }
         )
-    resultado = _com_sugestao_por_calendario(resultado, ano_referencia, descartar_intermediarias=False, hoje=hoje)
-    resultado = _com_limite_de_vigencia(resultado, ano_referencia)
-    return resultado.drop(columns=_COLUNAS_CALENDARIO, errors="ignore").reset_index(drop=True)
+    resultado = _com_situacao(resultado, ano_referencia)
+    resultado = ratear_pela_projecao(resultado.drop(columns=_COLUNAS_SITUACAO, errors="ignore"), projecao)
+    return resultado[resultado["processo"] == processo].reset_index(drop=True)
 
 
 def excluir_linhas_zeradas(linhas: pd.DataFrame, considerar_meses: bool = True) -> pd.DataFrame:
@@ -644,10 +528,8 @@ def excluir_linhas_zeradas(linhas: pd.DataFrame, considerar_meses: bool = True) 
 
 
 def _formatar_valor(valor: float) -> str:
-    # NaN acontece quando "Meses a Empenhar" fica sem preencher (linha cujo cálculo de
-    # necessidade não deu um número — dado incompleto na origem, ver `meses_a_empenhar` em
-    # `necessidade_empenho.py`) — "—" em vez de "nan" no PDF, mesmo critério de nulo ≠ zero
-    # do resto do projeto.
+    # NaN é "sem dado" (linha sem valor calculável) — "—" em vez de "nan" no PDF, mesmo critério
+    # de nulo ≠ zero do resto do projeto.
     if pd.isna(valor):
         return "—"
     return f"{valor:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
@@ -758,8 +640,7 @@ def aceitar_sugestao_nas_linhas(linhas: pd.DataFrame, sugestao: pd.DataFrame | N
     `{posição da linha em `linhas`: (meses, valor)}`.
 
     Só entra NE com sugestão maior que zero: zero é "nada a anular" e nulo é "sem projeção calculável" (não há o que aceitar).
-    `meses = valor ÷ valor mensal da linha` (2 casas, no mínimo 0,01; sem valor mensal, 1,00) só para manter coerente a coluna
-    "Meses a Anular" — o valor aceito é o exato — e porque `excluir_linhas_zeradas` tira do PDF a linha com meses ou valor zero."""
+    "Meses a Anular" acompanha o valor (`_meses_do_valor`) só para manter a coluna coerente — o valor aceito é o exato."""
 
     if sugestao is None or sugestao.empty or linhas.empty:
         return {}
@@ -775,9 +656,7 @@ def aceitar_sugestao_nas_linhas(linhas: pd.DataFrame, sugestao: pd.DataFrame | N
         if ne not in totais or ne in ja_usadas:
             continue
         ja_usadas.add(ne)
-        valor_mensal = linha.valor_mensal
-        meses = 1.0 if pd.isna(valor_mensal) or float(valor_mensal) <= 0 else max(0.01, round(totais[ne] / float(valor_mensal), 2))
-        aceitos[posicao] = (meses, totais[ne])
+        aceitos[posicao] = (_meses_do_valor(totais[ne], linha.valor_mensal), totais[ne])
     return aceitos
 
 

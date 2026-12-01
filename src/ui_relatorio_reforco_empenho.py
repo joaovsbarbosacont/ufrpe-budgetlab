@@ -40,11 +40,13 @@ visível/editável na tela (não é escondida da edição, só do relatório fin
 valor zero; Anulação (04/11/2026): só o VALOR decide — o valor digitado direto vale mesmo com
 meses em zero (ver `excluir_linhas_zeradas`).
 
-VALOR INICIAL DIFERE ENTRE OS DOIS TIPOS (pedido explícito): Reforço sugere a partir de
-`meses_sugeridos` (necessidade calculada — execução ou "por calendário", ver
-`src/relatorio_reforco_empenho.py`); Anulação de Saldo de Empenho NÃO tem sugestão nenhuma —
-toda linha começa em zero, quem emite decide quanto anular linha a linha (pedido explícito:
-"sem sugestão automática — todas as linhas começam zeradas").
+VALOR INICIAL DIFERE ENTRE OS DOIS TIPOS (pedido explícito): o Reforço abre preenchido SOMENTE
+pela projeção (01/12/2026: `valor_sugerido`/`meses_sugeridos` de `linhas_para_processo`, a falta
+projetada até dezembro − saldo de cada NE), com o quadro "Sugestão de reforço por NE" acima da
+tabela; sem projeção a linha abre com "—" (nunca 0,00) e há aviso. Valor digitado numa linha com
+meses zerados não entra no PDF do Reforço (regra mantida) e a tela avisa quando isso ocorre.
+Anulação de Saldo de Empenho começa sempre em zero, quem emite decide quanto anular linha a linha
+(pedido explícito: "sem sugestão automática — todas as linhas começam zeradas").
 
 ESTADO NÃO SOBREVIVE A FECHAR O POP-UP (pedido explícito): tanto a escolha do tipo de
 relatório quanto os valores editados só valem enquanto o mesmo pop-up continua aberto.
@@ -75,8 +77,9 @@ para a primeira linha dela (`aceitar_sugestao_nas_linhas`) e "Zerar anulação" 
 ação, PTRES…), já com os valores aceitos ou editados: o quadro é só da tela.
 
 Contrato público:
-    render_botao_relatorio(df, spec, chave, ano_referencia, sugestao_anulacao=None) -> None
+    render_botao_relatorio(df, spec, chave, ano_referencia, projecao=None) -> None
     html_sugestao_anulacao(sugestao) -> str
+    html_sugestao_reforco(sugestao) -> str
 """
 
 from __future__ import annotations
@@ -99,7 +102,7 @@ from src.relatorio_reforco_empenho import (
     linhas_para_processo,
     processos_disponiveis,
 )
-from src.sobra_empenho import sugestao_anulacao_por_ne
+from src.sobra_empenho import sugestao_anulacao_por_ne, sugestao_reforco_por_ne
 from src.ui_theme import format_brl_full
 
 _TIPOS = (TIPO_REFORCO, TIPO_ANULACAO)
@@ -180,13 +183,19 @@ def _reformatar_valor(valor_key: str) -> None:
     st.session_state[valor_key] = _formatar_valor_brl(_parse_valor_brl(st.session_state[valor_key]))
 
 
-def _resolver_sugestao(
-    sugestao_anulacao: pd.DataFrame | Callable[[], pd.DataFrame | None] | None,
-) -> pd.DataFrame | None:
-    """A sugestão chega pronta (tabela `sobra_por_ne`) ou como função, chamada UMA vez ao abrir o relatório — a projeção
-    inteira não é recalculada a cada interação da página. `None` (ou função que devolve `None`): indisponível."""
+def _semente(valor: object) -> str:
+    """Texto inicial de um campo: nulo é "—" (sem sugestão, nunca 0,00)."""
 
-    return sugestao_anulacao() if callable(sugestao_anulacao) else sugestao_anulacao
+    return "—" if valor is None or pd.isna(valor) else _formatar_valor_brl(float(valor))
+
+
+def _resolver_sugestao(
+    projecao: pd.DataFrame | Callable[[], pd.DataFrame | None] | None,
+) -> pd.DataFrame | None:
+    """A projeção chega pronta (tabela `sobra_por_ne`) ou como função, chamada UMA vez ao abrir o relatório — não é
+    recalculada a cada interação da página. `None` (ou função que devolve `None`): indisponível."""
+
+    return projecao() if callable(projecao) else projecao
 
 
 def _celula_valor(valor: object) -> str:
@@ -201,24 +210,41 @@ def html_sugestao_anulacao(sugestao: pd.DataFrame) -> str:
     """Tabela HTML do bloco "Sugestão de anulação por NE" (HTML próprio: `st.dataframe` aparece em branco dentro de janelas).
     Textos escapados; sugestão nula "—"; linha TOTAL soma só o que foi calculado."""
 
+    return _html_quadro(sugestao, "Sugestão de anulação", com_faixa=True)
+
+
+def html_sugestao_reforco(sugestao: pd.DataFrame) -> str:
+    """Tabela HTML do bloco "Sugestão de reforço por NE" — mesmo desenho da Anulação, sem a faixa."""
+
+    return _html_quadro(sugestao, "Sugestão de reforço", com_faixa=False)
+
+
+def _html_quadro(sugestao: pd.DataFrame, rotulo_sugestao: str, com_faixa: bool) -> str:
+    """Quadro por NE (saldo, projetado, sugestão, observações): textos escapados, nulo "—", TOTAL só do calculado."""
+
     cabecalho = (
-        "NE", "Fornecedor / programa", "Saldo do empenho", "Projetado até dez.", "Sugestão de anulação", "Faixa", "Observações",
+        "NE", "Fornecedor / programa", "Saldo do empenho", "Projetado até dez.", rotulo_sugestao,
+        *(("Faixa",) if com_faixa else ()), "Observações",
     )
+
+    def texto(valor: object) -> str:
+        return escape("" if valor is None or pd.isna(valor) else str(valor))
+
     estilo_num = 'style="text-align:right;font-variant-numeric:tabular-nums"'
     linhas = []
     for linha in sugestao.itertuples():
         linhas.append(
             "<tr>"
-            f"<td><b>{escape(str(linha.ne_curta))}</b></td><td>{escape('' if pd.isna(linha.fornecedor) else str(linha.fornecedor))}</td>"
+            f"<td><b>{texto(linha.ne_curta)}</b></td><td>{texto(linha.fornecedor)}</td>"
             f"<td {estilo_num}>{_celula_valor(linha.saldo)}</td><td {estilo_num}>{_celula_valor(linha.projetado)}</td>"
             f'<td {estilo_num}><b>{_celula_valor(linha.sugestao)}</b></td>'
-            f"<td>{escape('' if pd.isna(linha.faixa) else str(linha.faixa))}</td>"
-            f"<td>{escape('' if pd.isna(linha.observacoes) else str(linha.observacoes))}</td></tr>"
+            + (f"<td>{texto(linha.faixa)}</td>" if com_faixa else "")
+            + f"<td>{texto(linha.observacoes)}</td></tr>"
         )
     total = pd.to_numeric(sugestao["sugestao"], errors="coerce").sum(min_count=1)
     linhas.append(
         f'<tr style="border-top:2px solid #D3DFEC"><td><b>TOTAL</b></td><td></td><td></td><td></td>'
-        f"<td {estilo_num}><b>{_celula_valor(total)}</b></td><td></td><td></td></tr>"
+        f"<td {estilo_num}><b>{_celula_valor(total)}</b></td>{'<td></td>' if com_faixa else ''}<td></td></tr>"
     )
     cab = "".join(f'<th style="text-align:left;font-size:11px">{escape(c)}</th>' for c in cabecalho)
     return (
@@ -230,7 +256,7 @@ def html_sugestao_anulacao(sugestao: pd.DataFrame) -> str:
 @st.dialog("Relatórios", width="large")
 def _abrir_relatorios(
     df: pd.DataFrame, spec: EspecificacaoRelatorio, chave: str, ano_referencia: int,
-    sugestao_anulacao: pd.DataFrame | None = None,
+    projecao: pd.DataFrame | None = None,
 ) -> None:
     tipo_key = f"reforco_tipo_{chave}"
     tipo_id = st.session_state.get(tipo_key)
@@ -269,12 +295,12 @@ def _abrir_relatorios(
 
     tipo = TIPO_REFORCO if tipo_id == "reforco" else TIPO_ANULACAO
     st.divider()
-    _render_conteudo_relatorio(df, spec, tipo, chave, ano_referencia, sugestao_anulacao)
+    _render_conteudo_relatorio(df, spec, tipo, chave, ano_referencia, projecao)
 
 
 def _render_conteudo_relatorio(
     df: pd.DataFrame, spec: EspecificacaoRelatorio, tipo: TipoRelatorio, chave: str, ano_referencia: int,
-    sugestao_anulacao: pd.DataFrame | None = None,
+    projecao: pd.DataFrame | None = None,
 ) -> None:
     """Seletor de processo + tabela editável + os dois PDFs — conteúdo compartilhado entre
     Reforço e Anulação (`_abrir_relatorios`, acima), parametrizado por `tipo`. Toda key de
@@ -288,7 +314,7 @@ def _render_conteudo_relatorio(
 
     processo = st.selectbox("Processo", processos, key=f"reforco_processo_{chave}_{tipo.id}")
 
-    linhas = linhas_para_processo(df, spec, processo, ano_referencia)
+    linhas = linhas_para_processo(df, spec, processo, ano_referencia, projecao=projecao)
     if linhas.empty:
         st.warning("Nenhuma linha de empenho para este processo.")
         return
@@ -296,16 +322,35 @@ def _render_conteudo_relatorio(
     prefixo_linha = f"reforco_linha_{chave}_{tipo.id}_{processo}"
     linhas_indexadas = linhas.reset_index(drop=True)
 
+    # Reforço: quadro por NE com o que a projeção pede (01/12/2026) — a grade abaixo já nasce preenchida com ele
+    if tipo.id == TIPO_REFORCO.id:
+        if projecao is None:
+            st.caption(
+                "Sugestão de reforço indisponível: a projeção pela execução não foi calculada (Liquidação por Competência "
+                "ausente ou sem leitura). Preencha a tabela manualmente."
+            )
+        else:
+            reforco = sugestao_reforco_por_ne(projecao, linhas["ne_curta"].dropna().unique())
+            st.markdown("**Sugestão de reforço por NE** — projetado até dezembro − saldo do empenho")
+            st.markdown(html_sugestao_reforco(reforco), unsafe_allow_html=True)
+            st.caption(
+                "Valor total da NE; na tabela, dividido entre as linhas pelo valor mensal. Vazio (—) = sem projeção "
+                "calculável. Conferir faturas pendentes: a edição da projeção aceita o valor delas."
+            )
+            sem_sugestao = reforco.loc[reforco["sugestao"].isna(), "ne_curta"].tolist()
+            if sem_sugestao:
+                st.warning(f"Sem sugestão para {', '.join(sem_sugestao)}: sem projeção calculável (não é zero).")
+
     # Anulação: sugestão por NE do processo (sobra prevista, valor total, sem rateio) — antes da grade editável (15/10/2026)
     sugestao = pd.DataFrame()
     if tipo.id == TIPO_ANULACAO.id:
-        if sugestao_anulacao is None:
+        if projecao is None:
             st.caption(
                 "Sugestão de anulação indisponível: a projeção pela execução não foi calculada (Liquidação por Competência "
                 "ausente ou sem leitura)."
             )
         else:
-            sugestao = sugestao_anulacao_por_ne(sugestao_anulacao, linhas["ne_curta"].dropna().unique())
+            sugestao = sugestao_anulacao_por_ne(projecao, linhas["ne_curta"].dropna().unique())
             if not sugestao.empty:
                 st.markdown("**Sugestão de anulação por NE** — sobra prevista (saldo − projetado até dezembro)")
                 st.markdown(html_sugestao_anulacao(sugestao), unsafe_allow_html=True)
@@ -383,18 +428,17 @@ def _render_conteudo_relatorio(
         # docstring do módulo): Reforço sugere a partir de `meses_sugeridos`; Anulação começa
         # sempre zerada.
         if meses_key not in st.session_state:
-            meses_inicial = round(float(linha.meses_sugeridos), 2) if tipo.id == "reforco" else 0.0
-            st.session_state[meses_key] = _formatar_valor_brl(meses_inicial)
+            st.session_state[meses_key] = _semente(linha.meses_sugeridos) if tipo.id == "reforco" else _semente(0.0)
         if valor_key not in st.session_state:
-            valor_inicial = _parse_valor_brl(st.session_state[meses_key]) * valor_mensal_linha
-            st.session_state[valor_key] = _formatar_valor_brl(round(valor_inicial, 2))
+            # o valor é o da projeção, exato — não é recalculado pelos meses arredondados
+            st.session_state[valor_key] = _semente(linha.valor_sugerido) if tipo.id == "reforco" else _semente(0.0)
 
         linha_cols = st.columns(_PROPORCOES_LINHA, vertical_alignment="center")
         linha_cols[0].write(linha.item_despesa)
         situacao_vigencia = getattr(linha, "situacao_vigencia", None)
         if situacao_vigencia is not None and pd.notna(situacao_vigencia):
-            # status/vigência que limitou a sugestão inicial (Contratos Contínuos, 02/10/2026)
-            linha_cols[0].caption(f"{situacao_vigencia} — sugestão ajustada por status, vigência ou início da execução")
+            # status, vigência, início e aditivo vigente do contrato: só informação (o valor vem da projeção)
+            linha_cols[0].caption(situacao_vigencia)
         linha_cols[1].write(linha.ne_curta)
         # só leitura (pedido explícito: "evidenciar também" o valor mensal da despesa e o saldo
         # do empenho) — `format_brl_full` já distingue nulo de zero ("Valor nulo" vs "R$ 0,00",
@@ -415,6 +459,14 @@ def _render_conteudo_relatorio(
         valores_finais.append(_parse_valor_brl(st.session_state[valor_key]))
 
     linhas_finais = linhas_indexadas.assign(meses=meses_finais, empenhar=valores_finais)
+
+    if tipo.id == TIPO_REFORCO.id:
+        sem_meses = int(((linhas_finais["empenhar"] != 0) & (linhas_finais["meses"] == 0)).sum())
+        if sem_meses:
+            st.warning(
+                f'{sem_meses} linha(s) com valor e "{tipo.rotulo_coluna_meses}" zerado: o valor não entra no PDF. '
+                "Preencha os meses (o valor é recalculado) e ajuste o valor depois, se precisar."
+            )
 
     total = float(linhas_finais["empenhar"].sum())
     st.metric(tipo.rotulo_total, format_brl_full(total))
@@ -465,7 +517,7 @@ def _limpar_estado_relatorio(chave: str) -> None:
 
 def render_botao_relatorio(
     df: pd.DataFrame, spec: EspecificacaoRelatorio, chave: str, ano_referencia: int,
-    sugestao_anulacao: pd.DataFrame | Callable[[], pd.DataFrame | None] | None = None,
+    projecao: pd.DataFrame | Callable[[], pd.DataFrame | None] | None = None,
 ) -> None:
     """Botão que abre o pop-up de emissão de relatório — chamar de dentro da página, com o
     DataFrame já lido por ela (não relê a planilha) e uma `chave` distinta por página
@@ -474,14 +526,12 @@ def render_botao_relatorio(
     pop-up pergunta qual emitir antes de mostrar a tabela (ver `_abrir_relatorios`).
 
     `ano_referencia` é o exercício do cadastro em tela (`ano_selecionado` na página chamadora)
-    — nunca inferido daqui, repassado até `necessidade_ate_mes_vigente` para a sugestão "por
-    calendário" não misturar o mês real de hoje com um exercício diferente do que está sendo
-    exibido (ex.: cadastro do ano anterior ainda não duplicado para o novo exercício).
+    — nunca inferido daqui (vigência e aditivo vigente das linhas).
 
-    `sugestao_anulacao` (15/10/2026): tabela `sobra_empenho.sobra_por_ne` da base em tela; a Anulação mostra o valor total da
-    sobra prevista de cada NE do processo — pronta ou como função (calculada só ao abrir o relatório). `None` (projeção não
-    calculada): a Anulação avisa que a sugestão está indisponível."""
+    `projecao` (15/10/2026; no Reforço desde 01/12/2026): tabela `sobra_empenho.sobra_por_ne` da base em tela — pronta ou como
+    função (calculada só ao abrir o relatório). É a única fonte das sugestões: a falta de cada NE no Reforço e a sobra na
+    Anulação. `None` (projeção não calculada): os dois avisam que a sugestão está indisponível."""
 
     if st.button("📄 Relatórios", key=f"reforco_abrir_{chave}"):
         _limpar_estado_relatorio(chave)
-        _abrir_relatorios(df, spec, chave, ano_referencia, _resolver_sugestao(sugestao_anulacao))
+        _abrir_relatorios(df, spec, chave, ano_referencia, _resolver_sugestao(projecao))

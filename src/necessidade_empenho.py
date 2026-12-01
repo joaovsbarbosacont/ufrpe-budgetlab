@@ -68,10 +68,10 @@ def necessidade_ate_mes_vigente(
     vigente, não o mês real de hoje, que pertence a outro exercício.
 
     Nunca fica negativo: já ter empenhado mais do que o alvo do mês vigente não sugere
-    "desempenhar", vira zero (mesmo critério de "Necessidade até Dezembro"). Usada só na
-    sugestão inicial do Relatório de Reforço de Empenho (pedido explícito de escopo) — o
-    "Meses de Saldo"/"Empenhar" de cada cartão continua vindo de
-    `calcular_necessidade_empenho`, inalterado.
+    "desempenhar", vira zero (mesmo critério de "Necessidade até Dezembro"). Era a sugestão
+    inicial do Relatório de Reforço de Empenho até 01/12/2026, quando a sugestão passou a vir
+    somente da projeção pela execução; hoje não tem uso fora dos testes. O "Meses de
+    Saldo"/"Empenhar" de cada cartão continua vindo de `calcular_necessidade_empenho`.
 
     `meses_no_ano` (opcional — Contratos Contínuos não tem esse conceito, sempre `None` pra
     essa base) é o total de meses que o item é pago no exercício, vindo do cadastro (ex.: bolsa

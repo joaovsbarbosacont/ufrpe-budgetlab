@@ -216,9 +216,8 @@ mês e dia a dia, o valor em vigor (reajuste no meio do mês é proporcional aos
 - **Necessidade até dezembro** = custo do exercício − empenhado (nunca negativa); a diferença **retroativa**
   dos reajustes entra sozinha. **Projeção mensal**: cada mês projetado usa o custo do mês; o retroativo
   (reajuste assinado depois do início, nos meses já realizados entre as duas datas) entra no primeiro mês
-  projetado, em coluna própria. **Sugestão do Reforço**: alvo = custo de janeiro ao mês vigente − empenhado,
-  em meses do valor vigente; valor mensal e itens da linha são os vigentes. **Despesa anual** e Cobertura por
-  PTRES: soma da série.
+  projetado, em coluna própria. **Relatório de Reforço**: valor mensal e itens da linha são os vigentes (a
+  sugestão vem da projeção pela execução). **Despesa anual** e Cobertura por PTRES: soma da série.
 - **Previsto** entra nas contas, destacado (laranja) no Excel/PDF, na faixa do topo e nos avisos. Sem aditivo
   previsto, a projeção **para no vencimento** e o relatório avisa "Renovação não cadastrada".
 - O Excel do relatório de Necessidade ganha a aba **Aditivos** (um aditivo por linha: valor anterior → novo,
@@ -386,7 +385,7 @@ base (Programa, Processo, Situação). Só o custo do mês tem regra própria, e
 valor mensal do cadastro em `meses_no_ano` meses seguidos a partir do **início da execução**, até dezembro.
 Início, nesta ordem: o informado no cadastro; o primeiro mês do exercício com liquidação positiva por
 competência da NE (o empenho costuma sair em janeiro, mas a bolsa pode começar a pagar depois); o mês do
-primeiro empenho; janeiro. O Relatório de Reforço continua usando o início pelo primeiro empenho. Saldo e
+primeiro empenho; janeiro. Saldo e
 empenhado vêm da Execução Mensal, com os da planilha como reserva; a necessidade comparada é a do Resumo
 Consolidado. Programas que dividem uma NE somam numa linha. Sem a escolha de contrato antecessor. Programa
 sem NE fica de fora (contado nos avisos).
@@ -397,10 +396,19 @@ duas colunas e o relatório avisa a diferença.
 
 **Relatório de Reforço de Empenho.** O botão de relatórios da página também emite Reforço e
 Anulação de Saldo de Empenho (PDF nos modelos detalhado e resumido, `src/relatorio_reforco_empenho.py`).
-A sugestão inicial de cada linha respeita status, vigência e início da execução (data, com mês
-inicial proporcional): contrato suspenso sem data, vencido ou com vigência encerrada começa com sugestão
-zero, e a vigência (ou a véspera da suspensão) limita os meses sugeridos. A edição por linha continua livre; a tabela por
-item da Anulação continua começando zerada.
+
+**Sugestão do Reforço somente pela projeção (01/12/2026; `src/sobra_empenho.py`, spec em
+`docs/superpowers/specs/2026-12-01-reforco-pela-projecao-design.md`).** Por NE, **despesa projetada até dezembro pela
+execução − saldo do empenho**, com os ajustes manuais da projeção (sem contrato antecessor) — a mesma tabela da Anulação,
+de modo que uma NE nunca aparece dos dois lados: positivo preenche o Reforço; negativo deixa o Reforço zerado, com o aviso
+"ver Anulação"; sem projeção, saldo desconhecido ou NE fora da projeção ficam "—" com aviso, nunca zero. O total da NE é
+dividido entre as linhas dela pelo valor mensal (nos itens de licitação, o percentual vigente), em centavos que somam o
+total; sem valor mensal utilizável, vai inteiro na primeira linha. "Meses a Empenhar" = valor ÷ valor mensal (mínimo 0,01;
+sem valor mensal, 1,00) e o valor é o exato. Acima da tabela, o quadro "Sugestão de reforço por NE" (saldo, projetado,
+sugestão, observações). Status, vigência, suspensão e início da execução agem pela própria projeção; a tela só os
+descreve. A conta anterior (custo contratual até o mês vigente − empenhado) deixou de existir. A edição por linha continua
+livre, com a regra do PDF mantida: linha com meses ou valor zero não entra no Reforço, e a tela avisa quando há valor
+digitado com meses zerados. A tabela por item da Anulação continua começando zerada.
 
 **Sugestão de anulação no relatório de Anulação (15/10/2026; `src/sobra_empenho.py`, `src/relatorio_reforco_empenho.py`).** Antes
 da tabela editável, a tela do relatório de Anulação traz o quadro "Sugestão de anulação por NE": uma linha por NE do processo
@@ -410,9 +418,9 @@ programas. **"Aceitar sugestão de anulação"** leva o total de cada NE para a 
 modelo com CNPJ, ação, PTRES etc.), com "Meses a Anular" coerente (valor ÷ valor mensal da linha, mínimo 0,01; sem valor mensal,
 1,00); as demais linhas da NE ficam como estão e tudo continua editável. "Zerar anulação" volta o processo a zero. Os PDFs
 (detalhado e resumido) são o modelo de sempre, já com os valores aceitos ou editados — o quadro é só da tela. Sobra zero é "nada a
-anular" (0,00) e não é aceita; saldo ou projeção não calculáveis, ou NE fora da projeção, ficam vazios ("—"), nunca zero. Só a
-Anulação ganha o quadro e os botões; o Reforço não muda. Sem a Liquidação por Competência a tela avisa que a sugestão está
-indisponível. A sugestão é calculada ao abrir o relatório, para Contratos Contínuos e Bolsas e Auxílios.
+anular" (0,00) e não é aceita; saldo ou projeção não calculáveis, ou NE fora da projeção, ficam vazios ("—"), nunca zero. Os
+botões de aceitar e zerar são só da Anulação. Sem a Liquidação por Competência os dois relatórios avisam que a sugestão está
+indisponível. A projeção é calculada ao abrir o relatório, para Contratos Contínuos e Bolsas e Auxílios.
 
 **Layout dos cadastros.** Contratos Contínuos e Bolsas e Auxílios compartilham o mesmo desenho
 (`src/ui_cadastro.py`): um cartão-resumo no topo (faixa "Necessidade de empenho até dezembro" e grade

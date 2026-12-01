@@ -441,8 +441,8 @@ def _secao(titulo: str) -> None:
 
 
 def _campo_inicio_execucao(col, valor_persistido: object, sugestao_auto: object, key: str) -> int | None:
-    """"Início da Execução" (mês 1-12) usado só pela sugestão "por calendário" do Relatório de
-    Reforço (`necessidade_ate_mes_vigente`) — mesmo campo/critério de
+    """"Início da Execução" (mês 1-12) usado pela "Projeção pela execução" — e, por ela, pelos relatórios de
+    Reforço e Anulação — mesmo campo/critério de
     `app_pages/contratos_continuos.py::_campo_inicio_execucao` (pedido explícito): "Automático"
     (`None` persistido) usa `sugestao_auto` (mês do primeiro empenho daquela NE, detectado a
     partir da base mensal); selecionar um mês específico grava um override manual."""
@@ -756,8 +756,7 @@ def _necessidade_ate_dezembro(filtrado: pd.DataFrame) -> pd.DataFrame:
     # Substitui de vez o antigo "meses restantes até dezembro" GLOBAL (mesmo número pra toda
     # bolsa, sem olhar quantas ela já teve nem quantas tem no total — removido junto de
     # `_meses_restantes_no_ano`): cada bolsa tem seu próprio teto anual (`meses_no_ano`) menos
-    # quanto dela já foi empenhado (`valor_empenhado ÷ valor_mensal`, mesma conta usada em
-    # `necessidade_ate_mes_vigente` pro pop-up de Relatórios). Bolsa sem `meses_no_ano`
+    # quanto dela já foi empenhado (`valor_empenhado ÷ valor_mensal`). Bolsa sem `meses_no_ano`
     # cadastrado (não deveria acontecer — campo obrigatório no cadastro) cai no padrão de 12
     # (mesmo critério "contínuo" de antes desta correção).
     #
@@ -863,11 +862,11 @@ def _render_resumo_consolidado(
             )
 
 
-def _sugestao_anulacao_bolsas(
+def _projecao_por_ne_bolsas(
     tabela: pd.DataFrame, ano_exercicio: int, manifesto: ManifestoExecucaoMensal, por_ne_execucao: pd.DataFrame,
 ) -> pd.DataFrame | None:
-    """Sobra prevista por NE (`sobra_empenho.sobra_por_ne`) de Bolsas e Auxílios, para o relatório de Anulação (15/10/2026):
-    a projeção pela execução COM os ajustes manuais vigentes (pasta própria de Bolsas), sobre a tabela inteira. Devolve `None`
+    """Projeção por NE (`sobra_empenho.sobra_por_ne`) de Bolsas e Auxílios, para os relatórios de Reforço (01/12/2026) e de
+    Anulação (15/10/2026): a projeção pela execução COM os ajustes manuais vigentes (pasta própria de Bolsas), sobre a tabela inteira. Devolve `None`
     — sugestão indisponível, nunca zero — sem a Liquidação por Competência ou se a projeção falhar. Chamada só quando o
     relatório é aberto."""
 
@@ -886,7 +885,7 @@ def _sugestao_anulacao_bolsas(
             tabela, competencia, ano_exercicio, mes_referencia_do_exercicio(referencia, ano_exercicio), ajustes=ajustes
         )
         return sobra_por_ne({"Bolsas e Auxílios": relatorio}, referencia)
-    except Exception:  # noqa: BLE001 — a Anulação continua; só a sugestão fica indisponível
+    except Exception:  # noqa: BLE001 — o relatório continua; só a sugestão fica indisponível
         return None
 
 
@@ -1166,7 +1165,7 @@ with col_relatorio:
     st.write("")
     render_botao_relatorio(
         dataframe, RELATORIO_BOLSAS_AUXILIOS, f"bolsas_{ano_selecionado}", ano_selecionado,
-        sugestao_anulacao=lambda: _sugestao_anulacao_bolsas(
+        projecao=lambda: _projecao_por_ne_bolsas(
             dataframe, ano_selecionado, manifesto_execucao_mensal, por_ne_execucao
         ),
     )
