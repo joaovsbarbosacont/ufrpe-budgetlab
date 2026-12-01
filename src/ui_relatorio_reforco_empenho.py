@@ -35,16 +35,15 @@ meses (`_recalcular_valor_por_meses`) — roda ANTES do script recomeçar do top
 de valor já nasce com o número recalculado na mesma execução (sem o atraso de um rerun que um
 recálculo feito só depois de desenhar os dois widgets teria).
 
-Linha zerada fica de fora do PDF (pedido explícito — não há o que lançar), mas continua
-visível/editável na tela (não é escondida da edição, só do relatório final). Reforço: meses OU
-valor zero; Anulação (04/11/2026): só o VALOR decide — o valor digitado direto vale mesmo com
+Linha com VALOR igual a zero fica de fora do PDF (pedido explícito — não há o que lançar), mas continua
+visível/editável na tela (não é escondida da edição, só do relatório final). Só o valor decide, nos dois
+relatórios (Anulação desde 04/11/2026; Reforço desde 01/12/2026): o valor digitado direto vale mesmo com
 meses em zero (ver `excluir_linhas_zeradas`).
 
 VALOR INICIAL DIFERE ENTRE OS DOIS TIPOS (pedido explícito): o Reforço abre preenchido SOMENTE
 pela projeção (01/12/2026: `valor_sugerido`/`meses_sugeridos` de `linhas_para_processo`, a falta
 projetada até dezembro − saldo de cada NE), com o quadro "Sugestão de reforço por NE" acima da
-tabela; sem projeção a linha abre com "—" (nunca 0,00) e há aviso. Valor digitado numa linha com
-meses zerados não entra no PDF do Reforço (regra mantida) e a tela avisa quando isso ocorre.
+tabela; sem projeção a linha abre com "—" (nunca 0,00) e há aviso.
 Anulação de Saldo de Empenho começa sempre em zero, quem emite decide quanto anular linha a linha
 (pedido explícito: "sem sugestão automática — todas as linhas começam zeradas").
 
@@ -380,12 +379,8 @@ def _render_conteudo_relatorio(
         f'Edite "{tipo.rotulo_coluna_meses}" (recalcula "{rotulo_valor_escapado}" automaticamente) OU digite '
         f'direto em "{rotulo_valor_escapado}" para um valor personalizado — editar "{tipo.rotulo_coluna_meses}" '
         "de novo sempre sobrescreve o valor digitado direto. "
-        + (
-            f'Linha com "{rotulo_valor_escapado}" igual a zero não entra no PDF (o valor digitado direto vale, mesmo com '
-            f'"{tipo.rotulo_coluna_meses}" em zero).'
-            if tipo.id == "anulacao"
-            else "Linha com meses ou valor igual a zero não entra no PDF."
-        )
+        f'Linha com "{rotulo_valor_escapado}" igual a zero não entra no PDF (o valor digitado direto vale, mesmo com '
+        f'"{tipo.rotulo_coluna_meses}" em zero).'
     )
 
     # Grade feita à mão (`st.columns` + `st.text_input` por linha, ver docstring do módulo pra
@@ -460,19 +455,10 @@ def _render_conteudo_relatorio(
 
     linhas_finais = linhas_indexadas.assign(meses=meses_finais, empenhar=valores_finais)
 
-    if tipo.id == TIPO_REFORCO.id:
-        sem_meses = int(((linhas_finais["empenhar"] != 0) & (linhas_finais["meses"] == 0)).sum())
-        if sem_meses:
-            st.warning(
-                f'{sem_meses} linha(s) com valor e "{tipo.rotulo_coluna_meses}" zerado: o valor não entra no PDF. '
-                "Preencha os meses (o valor é recalculado) e ajuste o valor depois, se precisar."
-            )
-
     total = float(linhas_finais["empenhar"].sum())
     st.metric(tipo.rotulo_total, format_brl_full(total))
 
-    # Anulação: só o valor decide (o valor digitado direto vale sem meses); Reforço: meses E valor (ver a função)
-    linhas_para_pdf = excluir_linhas_zeradas(linhas_finais, considerar_meses=tipo.id != "anulacao")
+    linhas_para_pdf = excluir_linhas_zeradas(linhas_finais)
 
     # dois modelos em uso pela PROPLAD (ver docstring de src/relatorio_reforco_empenho.py) —
     # os dois precisam ser emitidos, não é escolha de um ou outro.

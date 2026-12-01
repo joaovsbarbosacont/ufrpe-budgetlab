@@ -377,7 +377,9 @@ class TestReforcoPelaProjecaoNaTela(unittest.TestCase):
         self.assertEqual(len(app.exception), 0)
         self.assertEqual(_campos(app, "EMPENHAR (R$)")[1], "5.000,00")
 
-    def test_pdf_recebe_so_o_que_tem_valor_e_meses(self) -> None:
+    def _linhas_do_pdf(self, valores: dict[int, str], falta: float | None = None) -> tuple[AppTest, list[float]]:
+        """Abre o Reforço, digita direto em "EMPENHAR (R$)" e devolve os valores que foram para o PDF."""
+
         from unittest import mock
 
         import src.ui_relatorio_reforco_empenho as ui
@@ -389,16 +391,25 @@ class TestReforcoPelaProjecaoNaTela(unittest.TestCase):
             return b"%PDF"
 
         with mock.patch.object(ui, "gerar_pdf_detalhado", falso):
-            _renderiza_conteudo("reforco", falta=31500.0)
+            app = _renderiza_conteudo("reforco", falta=falta)
+            for posicao, texto in valores.items():
+                [ti for ti in app.text_input if ti.label == "EMPENHAR (R$)"][posicao].set_value(texto).run()
+        return app, list(capturados[-1]["empenhar"])
 
-        self.assertEqual(list(capturados[-1]["empenhar"]), [31500.0])
+    def test_pdf_recebe_so_as_linhas_com_valor(self) -> None:
+        _, no_pdf = self._linhas_do_pdf({}, falta=31500.0)
 
-    def test_avisa_valor_digitado_que_ficaria_fora_do_pdf(self) -> None:
-        app = _renderiza_conteudo("reforco")
-        [ti for ti in app.text_input if ti.label == "EMPENHAR (R$)"][0].set_value("100").run()
+        self.assertEqual(no_pdf, [31500.0])  # a linha sem projeção ("—", sem valor) fica de fora
+
+    def test_valor_digitado_com_meses_zerados_entra_no_pdf_e_o_total_bate(self) -> None:
+        app, no_pdf = self._linhas_do_pdf({0: "100"})
 
         self.assertEqual(len(app.exception), 0)
-        self.assertTrue(any("não entra no PDF" in w.value for w in app.warning))
+        self.assertEqual(_campos(app, "Meses a Empenhar"), ["—", "—"])  # meses intocados
+        self.assertEqual(no_pdf, [100.0])
+        self.assertEqual(app.metric[0].value, "R$ 100,00")
+        self.assertFalse(any("não entra no PDF" in w.value for w in app.warning))
+        self.assertFalse(any("meses ou valor" in c.value for c in app.caption))
 
     def test_quadro_escapa_texto_e_soma_o_total(self) -> None:
         from src.ui_relatorio_reforco_empenho import html_sugestao_reforco

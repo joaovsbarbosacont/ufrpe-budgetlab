@@ -191,7 +191,7 @@ class TestSugestaoSomentePelaProjecao(unittest.TestCase):
         self.assertEqual(list(tekis["valor_sugerido"]), [70.01, 30.0])
         self.assertEqual(round(tekis["valor_sugerido"].sum(), 2), 100.01)
 
-    def test_sugestao_minuscula_mantem_a_linha_no_pdf(self):
+    def test_sugestao_minuscula_nao_aparece_com_zero_meses(self):
         df = _continuos_sintetico().assign(despesa_mensal=[1e9, 2000.0, 5000.0, 10000.0])
         apc = self._ne(self._linhas(_projecao(("2026NE000100", 0.0, 5.0)), df=df), "2026NE000100").iloc[0]
         self.assertEqual((apc["valor_sugerido"], apc["meses_sugeridos"]), (5.0, 0.01))
@@ -227,48 +227,27 @@ class TestSugestaoSomentePelaProjecao(unittest.TestCase):
 
 
 class TestExcluirLinhasZeradas(unittest.TestCase):
+    """01/12/2026: só o VALOR decide, no Reforço e na Anulação (antes o Reforço exigia meses E valor)."""
+
     def _linhas(self, meses: list[float], empenhar: list[float]) -> pd.DataFrame:
         return pd.DataFrame({"item_despesa": [f"item{i}" for i in range(len(meses))], "meses": meses, "empenhar": empenhar})
 
-    def test_remove_linha_com_meses_zero(self):
-        resultado = excluir_linhas_zeradas(self._linhas([0.0, 1.5], [0.0, 3000.0]))
-        self.assertEqual(len(resultado), 1)
-        self.assertEqual(resultado.iloc[0]["item_despesa"], "item1")
-
-    def test_remove_linha_com_empenhar_zero_mesmo_com_meses_nao_zero(self):
-        # editado manualmente pra 0 direto na coluna Empenhar (R$), sem mexer em Meses.
-        resultado = excluir_linhas_zeradas(self._linhas([2.0, 1.0], [0.0, 1500.0]))
-        self.assertEqual(len(resultado), 1)
-        self.assertEqual(resultado.iloc[0]["item_despesa"], "item1")
-
-    def test_linha_com_meses_nulo_nao_e_removida(self):
-        # NaN (dado incompleto) e zero (nada a reforçar) são coisas diferentes — só zero sai.
-        resultado = excluir_linhas_zeradas(self._linhas([float("nan"), 1.0], [float("nan"), 1500.0]))
-        self.assertEqual(len(resultado), 2)
-
-    def test_todas_zeradas_devolve_vazio(self):
-        resultado = excluir_linhas_zeradas(self._linhas([0.0, 0.0], [0.0, 0.0]))
-        self.assertTrue(resultado.empty)
-
-    def test_anulacao_so_o_valor_decide_valor_digitado_direto_sem_meses_entra_no_pdf(self):
-        # Caso real (Oi, empenho 148): o usuário digita o valor a anular direto em "ANULAR (R$)" nos itens, sem mexer em
-        # "Meses a Anular" (que fica 0). Só o item com meses preenchido saía no PDF; os demais sumiam.
+    def test_valor_digitado_direto_com_meses_zero_entra_no_pdf(self):
+        # Caso real da Anulação (Oi, empenho 148), agora a mesma regra no Reforço: valor digitado sem mexer nos meses
         linhas = self._linhas([0.0, 0.0, 1.0, 0.0], [720.0, 95.7, 2396.0, 0.0])
-        resultado = excluir_linhas_zeradas(linhas, considerar_meses=False)
-        self.assertEqual(list(resultado["item_despesa"]), ["item0", "item1", "item2"])  # todos os com valor; o zero fica de fora
+        resultado = excluir_linhas_zeradas(linhas)
+        self.assertEqual(list(resultado["item_despesa"]), ["item0", "item1", "item2"])
 
-    def test_anulacao_valor_zero_continua_fora_mesmo_com_meses(self):
-        resultado = excluir_linhas_zeradas(self._linhas([2.0, 1.0], [0.0, 1500.0]), considerar_meses=False)
+    def test_valor_zero_fica_fora_mesmo_com_meses(self):
+        resultado = excluir_linhas_zeradas(self._linhas([2.0, 1.0], [0.0, 1500.0]))
         self.assertEqual(list(resultado["item_despesa"]), ["item1"])
 
-    def test_anulacao_valor_nulo_nao_e_removido_nulo_diferente_de_zero(self):
-        resultado = excluir_linhas_zeradas(self._linhas([0.0, 0.0], [float("nan"), 0.0]), considerar_meses=False)
+    def test_valor_nulo_nao_e_removido_nulo_diferente_de_zero(self):
+        resultado = excluir_linhas_zeradas(self._linhas([0.0, 0.0], [float("nan"), 0.0]))
         self.assertEqual(list(resultado["item_despesa"]), ["item0"])
 
-    def test_reforco_continua_exigindo_meses_e_valor(self):
-        # comportamento por padrão (Reforço) inalterado: meses 0 tira a linha mesmo com valor digitado
-        resultado = excluir_linhas_zeradas(self._linhas([0.0, 1.5], [720.0, 3000.0]))
-        self.assertEqual(list(resultado["item_despesa"]), ["item1"])
+    def test_todas_zeradas_devolve_vazio(self):
+        self.assertTrue(excluir_linhas_zeradas(self._linhas([0.0, 1.0], [0.0, 0.0])).empty)
 
 
 class TestCabecalhoDetalhado(unittest.TestCase):
@@ -401,8 +380,8 @@ class TestAceitarSugestao(unittest.TestCase):
         aceitos = aceitar_sugestao_nas_linhas(self._linhas(), _sugestao_sintetica())
         self.assertEqual(aceitos[0][0], 4.0)  # 4.000 ÷ 1.000
 
-    def test_meses_nunca_zera_para_a_linha_nao_cair_do_pdf(self):
-        # excluir_linhas_zeradas tira meses OU valor igual a zero: valor 4.000 com valor mensal enorme não pode virar 0 meses
+    def test_meses_nunca_zera_quando_ha_valor(self):
+        # a coluna de meses acompanha o valor: 4.000 com valor mensal enorme não aparece como 0 meses
         sugestao = _sugestao_sintetica()
         linhas = pd.DataFrame({"ne_curta": ["2026NE000020"], "valor_mensal": [1e9]})
         meses, valor = aceitar_sugestao_nas_linhas(linhas, sugestao)[0]

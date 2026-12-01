@@ -407,8 +407,12 @@ total; sem valor mensal utilizável, vai inteiro na primeira linha. "Meses a Emp
 sem valor mensal, 1,00) e o valor é o exato. Acima da tabela, o quadro "Sugestão de reforço por NE" (saldo, projetado,
 sugestão, observações). Status, vigência, suspensão e início da execução agem pela própria projeção; a tela só os
 descreve. A conta anterior (custo contratual até o mês vigente − empenhado) deixou de existir. A edição por linha continua
-livre, com a regra do PDF mantida: linha com meses ou valor zero não entra no Reforço, e a tela avisa quando há valor
-digitado com meses zerados. A tabela por item da Anulação continua começando zerada.
+livre. A tabela por item da Anulação continua começando zerada.
+
+**O que entra no PDF (Reforço e Anulação).** Só o **valor** decide: linha com valor diferente de zero entra, mesmo com os
+meses zerados ou "—" (valor digitado direto); linha com valor zero fica de fora, mesmo com meses preenchidos. Os meses são
+só apoio ao cálculo na tela e não aparecem no PDF. Vale para a Anulação desde 04/11/2026 e para o Reforço desde 01/12/2026
+(antes o Reforço exigia meses e valor).
 
 **Sugestão de anulação no relatório de Anulação (15/10/2026; `src/sobra_empenho.py`, `src/relatorio_reforco_empenho.py`).** Antes
 da tabela editável, a tela do relatório de Anulação traz o quadro "Sugestão de anulação por NE": uma linha por NE do processo

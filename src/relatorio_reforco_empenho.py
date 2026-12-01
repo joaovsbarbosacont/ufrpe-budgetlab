@@ -376,7 +376,7 @@ def _com_situacao(resultado: pd.DataFrame, ano_referencia: int) -> pd.DataFrame:
 
 def _meses_do_valor(valor: float, valor_mensal: object) -> float:
     """Meses que acompanham um valor sugerido (`valor ÷ valor mensal`, 2 casas): zero para valor zero; senão no
-    mínimo 0,01, porque `excluir_linhas_zeradas` tira do PDF a linha com meses zero; sem valor mensal, 1,00."""
+    mínimo 0,01, para um valor sugerido nunca aparecer com zero meses; sem valor mensal, 1,00."""
 
     if valor == 0:
         return 0.0
@@ -511,19 +511,15 @@ def linhas_para_processo(
     return resultado[resultado["processo"] == processo].reset_index(drop=True)
 
 
-def excluir_linhas_zeradas(linhas: pd.DataFrame, considerar_meses: bool = True) -> pd.DataFrame:
-    """Remove linhas zeradas (pedido explícito) — zero não é "sem dado" (`NaN`, que continua na saída — ver
-    `_formatar_valor`), é "não há o que reforçar/anular aqui", então não entra no PDF final. A tela de edição continua
-    mostrando essas linhas (a exclusão é só para gerar o relatório, ver `render_botao_relatorio`).
+def excluir_linhas_zeradas(linhas: pd.DataFrame) -> pd.DataFrame:
+    """Remove as linhas com VALOR (`empenhar`) igual a zero (pedido explícito) — zero não é "sem dado" (`NaN`, que
+    continua na saída — ver `_formatar_valor`), é "não há o que reforçar/anular aqui", então não entra no PDF final. A
+    tela de edição continua mostrando essas linhas (a exclusão é só para gerar o relatório, ver `render_botao_relatorio`).
 
-    `considerar_meses=True` (Reforço, padrão): sai a linha com `meses` OU `empenhar` igual a zero.
-    `considerar_meses=False` (Anulação, 04/11/2026): só o VALOR (`empenhar`) decide. Na Anulação toda linha abre zerada e
-    quem emite pode digitar o valor direto em "ANULAR (R$)" sem tocar em "Meses a Anular" (que é só apoio ao cálculo);
-    com o filtro por meses, os itens com valor digitado e meses em 0 sumiam do PDF (caso real: itens da Oi, empenho 148,
-    só o item com meses preenchido saía)."""
+    Só o valor decide, nos dois tipos (Anulação desde 04/11/2026; Reforço desde 01/12/2026): quem emite pode digitar o
+    valor direto sem tocar nos meses, que são só apoio ao cálculo e não aparecem no PDF — com o filtro por meses, itens
+    com valor digitado e meses em 0 sumiam do relatório (caso real: itens da Oi, empenho 148)."""
 
-    if considerar_meses:
-        return linhas[(linhas["meses"] != 0) & (linhas["empenhar"] != 0)]
     return linhas[linhas["empenhar"] != 0]
 
 
