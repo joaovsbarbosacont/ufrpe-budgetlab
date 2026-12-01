@@ -20,7 +20,8 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-REPO = "joaovsbarbosacoder/ufrpe-budgetlab"
+# Endereço canônico do repositório (atualizado em 01/12/2026); não depender de redirecionamentos do GitHub.
+REPO = "joaovsbarbosacont/ufrpe-budgetlab"
 RAMO = "master"
 _VERSAO_VAZIA = {"commit": "", "requirements_sha256": "", "arquivos": []}
 

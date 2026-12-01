@@ -49,6 +49,27 @@ def _pip_nunca(*_):
     raise AssertionError("pip não deveria ser chamado")
 
 
+def _urls_pedidas(chamar) -> list[str]:
+    """URLs que o atualizador pede, sem rede: o `abrir` falso registra o pedido e falha."""
+    urls = []
+
+    def abrir(pedido, timeout):
+        urls.append(pedido.full_url)
+        raise OSError("sem rede no teste")
+
+    with pytest.raises(A.ErroAtualizacao):
+        chamar(abrir)
+    return urls
+
+
+def test_consulta_e_download_usam_a_conta_atual_do_repositorio(tmp_path):
+    """O atualizador consulta e baixa direto do endereço canônico do repositório, sem depender de redirecionamento."""
+    consulta = _urls_pedidas(lambda abrir: A.sha_remoto(abrir=abrir))
+    download = _urls_pedidas(lambda abrir: A.baixar_zip(tmp_path / "novo.zip", abrir=abrir))
+    assert consulta == ["https://api.github.com/repos/joaovsbarbosacont/ufrpe-budgetlab/commits/master"]
+    assert download == ["https://github.com/joaovsbarbosacont/ufrpe-budgetlab/archive/refs/heads/master.zip"]
+
+
 def test_sem_novidade_quando_sha_igual(tmp_path):
     app = _app(tmp_path, {"commit": "abc", "requirements_sha256": "", "arquivos": []})
 

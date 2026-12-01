@@ -69,7 +69,7 @@ substitui `dados\`.
    abre o navegador.
 4. **`scripts/instalador/atualizar.py`**: atualização opcional.
    - consulta o SHA do `master` via API pública do GitHub
-     (`joaovsbarbosacoder/ufrpe-budgetlab`; repositório público, sem token); se
+     (`joaovsbarbosacont/ufrpe-budgetlab`, endereço atualizado em 01/12/2026; repositório público, sem token); se
      for igual ao de `versao.txt`, nada a fazer;
    - baixa o `.zip` do `master` para uma pasta temporária, extrai e copia **arquivo
      a arquivo** para `app\`, **excluindo `data\`**; remove de `app\` apenas

@@ -16,7 +16,7 @@
 - Nenhuma alteração em `src/`, `app_pages/`, `app.py` ou nas regras de negócio; nenhuma persistência nova além de `dados\` (a `data/` atual relocada) e `versao.txt`.
 - Instalar, atualizar, reinstalar e desinstalar **nunca** substituem `dados\`; o instalador completo só copia o que não existe (`onlyifdoesntexist`); desinstalar pergunta antes de remover `dados\` (padrão: manter).
 - Nunca `rmtree`/remoção recursiva em `app\` (a junção levaria `dados\` junto); o desinstalador remove a junção com `rmdir` antes de apagar `app\`.
-- Atualização: repositório `joaovsbarbosacoder/ufrpe-budgetlab`, ramo `master`, API pública sem token; tudo ou nada; qualquer falha só avisa e abre a versão instalada; `versao.txt` é gravado por último.
+- Atualização: repositório `joaovsbarbosacont/ufrpe-budgetlab` (endereço atualizado em 01/12/2026), ramo `master`, API pública sem token; tudo ou nada; qualquer falha só avisa e abre a versão instalada; `versao.txt` é gravado por último.
 - Streamlit: `--server.headless true --server.port 8501 --browser.gatherUsageStats false`, pasta de trabalho `app\`.
 - `dist/` fica fora do Git. Arquivos originais importados nunca são alterados.
 - Testes: `python -m pytest tests/<arquivo> -v` nas etapas de cada tarefa; suíte completa ao final com `python -m pytest tests -n 8 --dist loadfile`.
@@ -40,7 +40,7 @@
 
 **Interfaces:**
 - Produces:
-  - `REPO = "joaovsbarbosacoder/ufrpe-budgetlab"`, `RAMO = "master"`
+  - `REPO = "joaovsbarbosacont/ufrpe-budgetlab"`, `RAMO = "master"`
   - `ler_versao(app: Path) -> dict` — lê `app/versao.txt` (JSON `{"commit": str, "requirements_sha256": str, "arquivos": list[str]}`); ausente ou inválido → `{"commit": "", "requirements_sha256": "", "arquivos": []}`.
   - `sha_remoto(abrir=urllib.request.urlopen, timeout: float = 5) -> str` — SHA do `master` via `https://api.github.com/repos/{REPO}/commits/{RAMO}` (`Accept: application/vnd.github.sha`); levanta `ErroAtualizacao` em qualquer falha de rede/HTTP.
   - `class ErroAtualizacao(Exception)`
