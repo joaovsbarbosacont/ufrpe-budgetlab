@@ -713,8 +713,8 @@ def _render_contratosgov_no_dialogo(
 
 
 def _campo_inicio_execucao(col, valor_persistido: object, sugestao_auto: object, key: str) -> int | None:
-    """"Início da Execução" por MÊS (1-12), usado pela sugestão "por calendário" do Relatório de
-    Reforço e, quando informado, pela Necessidade de Empenho — mesmo campo/critério de
+    """"Início da Execução" por MÊS (1-12), usado, quando informado, pela Necessidade de Empenho e pela
+    "Projeção pela execução" (e, por ela, pelos relatórios de Reforço e Anulação) — mesmo campo/critério de
     `app_pages/bolsas_auxilios.py::_campo_inicio_execucao`: "Automático" (`None` persistido) usa
     `sugestao_auto` (mês do primeiro empenho da NE, detectado na base mensal) e não corta nada na
     Necessidade; escolher um mês grava um início manual."""
@@ -1396,12 +1396,13 @@ def _lembrar_base_necessidade(chave: str) -> None:
         st.session_state[_CHAVE_ERRO_BASE] = str(erro)
 
 
-def _sugestao_anulacao_contratos(
+def _projecao_por_ne_contratos(
     tabela: pd.DataFrame, competencia: pd.DataFrame | None, ano_exercicio: int, manifesto: ManifestoExecucaoMensal,
     ajustes: dict[str, dict[int, float]], nes_pelo_lancamento: list[str] | None,
 ) -> pd.DataFrame | None:
-    """Sobra prevista por NE (`sobra_empenho.sobra_por_ne`) de Contratos Contínuos, para o relatório de Anulação (15/10/2026):
-    a projeção pela execução COM os ajustes manuais vigentes, sobre a tabela inteira (o relatório não respeita a busca).
+    """Projeção por NE (`sobra_empenho.sobra_por_ne`) de Contratos Contínuos, para os relatórios de Reforço (01/12/2026) e de
+    Anulação (15/10/2026): a projeção pela execução COM os ajustes manuais vigentes, sobre a tabela inteira (o relatório não
+    respeita a busca).
     Devolve `None` — sugestão indisponível, nunca zero — sem a Liquidação por Competência ou se a projeção falhar. Chamada só
     quando o relatório é aberto (`render_botao_relatorio` aceita uma função)."""
 
@@ -1414,7 +1415,7 @@ def _sugestao_anulacao_contratos(
             nes_pelo_lancamento=nes_pelo_lancamento, ajustes=ajustes,
         )
         return sobra_por_ne({"Contratos Contínuos": relatorio}, referencia)
-    except Exception:  # noqa: BLE001 — a Anulação continua; só a sugestão fica indisponível
+    except Exception:  # noqa: BLE001 — o relatório continua; só a sugestão fica indisponível
         return None
 
 
@@ -2183,7 +2184,7 @@ with col_relatorio:
     st.write("")
     render_botao_relatorio(
         dataframe, RELATORIO_CONTRATOS_CONTINUOS, f"continuos_{ano_selecionado}", ano_selecionado,
-        sugestao_anulacao=lambda: _sugestao_anulacao_contratos(
+        projecao=lambda: _projecao_por_ne_contratos(
             dataframe, liquidacao_consumo_por_mes, ano_selecionado, manifesto_execucao_mensal, ajustes_projecao,
             None if competencia_consumo is None else competencia_consumo.nes_trocadas,
         ),

@@ -38,9 +38,8 @@ def tabela_contratos(
         dataframe = _contratos.com_meses_pagos(dataframe, meses_pagos)
 
     # "Início da Execução" (mês do primeiro empenho de cada NE, auto-detectado da base mensal) e
-    # valor empenhado autoritativo — só para a sugestão inicial "por calendário" do Relatório de
-    # Reforço (pedido explícito, ver `src.necessidade_empenho.necessidade_ate_mes_vigente`);
-    # nenhum outro quadro da página usa essas duas colunas.
+    # valor empenhado autoritativo — serviam à sugestão contratual do Relatório de Reforço, extinta em
+    # 01/12/2026 (a sugestão vem só da projeção); nenhum quadro de Contratos usa essas duas colunas hoje.
     dataframe["valor_empenhado_autoritativo"] = dataframe["valor_empenhado_execucao"].fillna(dataframe["valor_empenhado"])
     # mesmo padrão de fallback usado no resto da página (ex. linha 1193, divergência de saldo) —
     # autoritativo (Execução Mensal) com o valor colado na planilha como reserva. Usado só para
@@ -63,11 +62,10 @@ def tabela_bolsas(
 
     dataframe = _bolsas.com_saldo_execucao(cadastro, por_ne_execucao)
 
-    # "Início da Execução" (mês do primeiro empenho de cada NE, auto-detectado da base mensal) e
-    # valor empenhado autoritativo — só para a sugestão inicial "por calendário" do Relatório de
-    # Reforço (pedido explícito, ver `src.necessidade_empenho.necessidade_ate_mes_vigente`) e, o início,
-    # também como reserva para situar os meses de cada bolsa no relatório "Projeção pela execução"
-    # (07/10/2026; lá o automático prefere o primeiro mês com liquidação por competência).
+    # "Início da Execução" (mês do primeiro empenho de cada NE, auto-detectado da base mensal): reserva
+    # para situar os meses de cada bolsa no relatório "Projeção pela execução" (07/10/2026; lá o automático
+    # prefere o primeiro mês com liquidação por competência). O valor empenhado autoritativo servia à
+    # sugestão contratual do Relatório de Reforço, extinta em 01/12/2026.
     dataframe["valor_empenhado_autoritativo"] = dataframe["valor_empenhado_execucao"].fillna(dataframe["valor_empenhado_tg"])
     # mesmo padrão de fallback do Resumo Consolidado (`_render_resumo_consolidado`) — autoritativo
     # (Execução Mensal) com o valor colado na planilha como reserva. Usado só para evidenciar o

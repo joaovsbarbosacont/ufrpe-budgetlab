@@ -44,8 +44,8 @@ REGRA (já em uso na página, apenas movida para cá; nada foi acrescentado):
     começou tarde) — NEs com início provável depois de janeiro e sem início definido são listadas
     nos avisos. A data manda sobre o mês.
   Esta regra é calendário-agnóstica (não usa a data de hoje): "até dezembro" é o total que
-  falta para cobrir os meses ainda devidos do exercício. Ela NÃO é a sugestão "por calendário"
-  do Relatório de Reforço (`necessidade_ate_mes_vigente`), que considera o mês vigente.
+  falta para cobrir os meses ainda devidos do exercício. Ela NÃO é a sugestão do Relatório de
+  Reforço, que desde 01/12/2026 vem somente da projeção pela execução.
 
 Valores: nulo ≠ zero. Contrato sem NE tem liquidado/saldo NULOS (exibidos "—"), não zero; NE sem
 saldo em nenhuma fonte tem saldo 0 declarado em `base_saldo` ("Sem saldo (assumido 0)").

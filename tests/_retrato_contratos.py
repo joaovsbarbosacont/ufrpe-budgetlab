@@ -1,7 +1,7 @@
 """Retrato de referência dos números de Contratos Contínuos SEM aditivo (06/10/2026).
 
 Congela, para os contratos reais do exercício de 2026, o que a necessidade de empenho, a projeção
-mensal, a despesa anual e a sugestão do Relatório de Reforço calculavam ANTES dos aditivos
+mensal, a despesa anual e as linhas do Relatório de Reforço calculavam ANTES dos aditivos
 (`docs/superpowers/specs/2026-10-06-aditivos-contratos-design.md`). Depois da mudança, o mesmo cálculo
 precisa devolver números idênticos para contrato sem aditivo — é o teste de não regressão da troca
 de "valor × meses" pela soma da série mensal.
@@ -9,6 +9,10 @@ de "valor × meses" pela soma da série mensal.
 A execução (Execução Mensal / Liquidação por Competência) é SINTÉTICA e determinística, derivada do
 próprio cadastro: assim o retrato não depende de planilha nem de manifesto. Só `entradas_do_retrato`
 lê o cadastro, e o resultado é gravado em `tests/fixtures/` (uma vez, deliberadamente).
+
+01/12/2026: a sugestão contratual do Reforço deixou de existir (a sugestão vem só da projeção pela execução);
+do Reforço compara-se NE, item e valor mensal. A fixture não foi alterada: a quarta coluna dela (os meses
+sugeridos antigos) é ignorada na comparação.
 """
 
 from __future__ import annotations
@@ -17,7 +21,6 @@ import json
 import math
 from datetime import date
 from pathlib import Path
-from unittest import mock
 
 import pandas as pd
 
@@ -67,12 +70,6 @@ def _com_execucao_sintetica(df: pd.DataFrame) -> pd.DataFrame:
     return com_efeitos_da_suspensao(resultado)
 
 
-class _DataFixa(date):
-    @classmethod
-    def today(cls) -> date:
-        return HOJE_DO_RETRATO
-
-
 def calcular_retrato(entradas: list[dict], exercicio: int = 2026) -> dict:
     """Números congelados: necessidade por NE/contrato, projeção mensal, despesa anual e Reforço."""
 
@@ -100,13 +97,11 @@ def calcular_retrato(entradas: list[dict], exercicio: int = 2026) -> dict:
     despesa_anual = {str(id_): _numero(valor) for id_, valor in zip(df["id"], df["despesa_anual"])}
 
     reforco = {}
-    with mock.patch("src.necessidade_empenho.date", _DataFixa):
-        for processo in processos_disponiveis(df, CONTRATOS_CONTINUOS):
-            linhas = linhas_para_processo(df, CONTRATOS_CONTINUOS, processo, exercicio)
-            reforco[processo] = [
-                [str(linha.ne_curta), str(linha.item_despesa), _numero(linha.valor_mensal), _numero(linha.meses_sugeridos)]
-                for linha in linhas.itertuples()
-            ]
+    for processo in processos_disponiveis(df, CONTRATOS_CONTINUOS):
+        linhas = linhas_para_processo(df, CONTRATOS_CONTINUOS, processo, exercicio, hoje=HOJE_DO_RETRATO)
+        reforco[processo] = [
+            [str(linha.ne_curta), str(linha.item_despesa), _numero(linha.valor_mensal)] for linha in linhas.itertuples()
+        ]
 
     return {
         "necessidade_por_ne": necessidade,

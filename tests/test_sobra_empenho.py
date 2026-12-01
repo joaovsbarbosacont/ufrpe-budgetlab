@@ -31,6 +31,7 @@ from src.sobra_empenho import (
     sobra_elegivel_por_ne,
     sobra_por_ne,
     sugestao_anulacao_por_ne,
+    sugestao_reforco_por_ne,
 )
 
 REF = date(2026, 10, 15)
@@ -214,6 +215,62 @@ class TestSugestaoDeAnulacaoPorNe(unittest.TestCase):
             linha = sugestao_anulacao_por_ne(self.tabela, ["2026NE000001"]).iloc[0]  # faixa 2
         self.assertTrue(pd.isna(linha["sugestao"]))
         self.assertEqual(linha["faixa"], FAIXA_2)
+
+
+class TestSugestaoDeReforcoPorNe(unittest.TestCase):
+    """01/12/2026: o Reforço é a falta pela projeção (projetado até dez. − saldo), o lado negativo da sobra."""
+
+    def setUp(self):
+        self.tabela = sobra_por_ne({"Contratos Contínuos": _contratos()}, REF)
+
+    def _linha(self, ne):
+        return sugestao_reforco_por_ne(self.tabela, [ne]).iloc[0]
+
+    def test_falta_vira_sugestao_de_reforco(self):
+        linha = self._linha("2026NE000004")  # saldo 200, projetado 250
+        self.assertAlmostEqual(linha["sugestao"], 50.0)
+        self.assertEqual(linha["sobra"], 0.0)
+
+    def test_sobra_zera_o_reforco_e_aponta_a_anulacao(self):
+        linha = self._linha("2026NE000001")  # saldo 1000, projetado 400
+        self.assertEqual(linha["sugestao"], 0.0)
+        self.assertAlmostEqual(linha["sobra"], 600.0)
+        self.assertIn("ver Anulação", linha["observacoes"])
+        self.assertIn("600,00", linha["observacoes"])
+
+    def test_uma_ne_nunca_aparece_dos_dois_lados(self):
+        nes = [f"2026NE00000{n}" for n in range(1, 5)]
+        reforco = sugestao_reforco_por_ne(self.tabela, nes).set_index("ne_curta")["sugestao"]
+        anulacao = sugestao_anulacao_por_ne(self.tabela, nes).set_index("ne_curta")["sugestao"]
+        for ne in nes:
+            self.assertFalse(reforco[ne] > 0 and anulacao[ne] > 0, ne)
+
+    def test_saldo_desconhecido_ou_sem_projecao_ficam_nulos(self):
+        for ne in ("2026NE000005", "2026NE000006"):
+            with self.subTest(ne=ne):
+                linha = self._linha(ne)
+                self.assertTrue(pd.isna(linha["sugestao"]))
+                self.assertTrue(pd.isna(linha["sobra"]))
+                self.assertIn("sem sugestão", linha["observacoes"])
+
+    def test_ne_fora_da_projecao_fica_nula(self):
+        linha = self._linha("2026NE999999")
+        self.assertTrue(pd.isna(linha["sugestao"]))
+        self.assertIn("fora da projeção", linha["observacoes"])
+
+    def test_teto_avisa_que_o_reforco_pode_ser_maior(self):
+        tabela = sobra_por_ne(
+            {"Contratos Contínuos": _relatorio([_linha("2026NE000007", saldo=100.0, projetado=300.0, cheio=900.0, teto=True)])}, REF
+        )
+        linha = sugestao_reforco_por_ne(tabela, ["2026NE000007"]).iloc[0]
+        self.assertIn("pode ser maior", linha["observacoes"])
+        self.assertNotIn("sobra some", linha["observacoes"])
+
+    def test_sem_repetir_ne_e_entradas_vazias(self):
+        sugestao = sugestao_reforco_por_ne(self.tabela, ["2026NE000004", "2026NE000004"])
+        self.assertEqual(list(sugestao["ne_curta"]), ["2026NE000004"])
+        self.assertTrue(sugestao_reforco_por_ne(None, ["2026NE000004"]).empty)
+        self.assertTrue(sugestao_reforco_por_ne(self.tabela, []).empty)
 
 
 class TestFaixa(unittest.TestCase):

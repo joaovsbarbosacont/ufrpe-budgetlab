@@ -70,6 +70,15 @@ def _numero(valor: object) -> float | None:
     return float(valor)
 
 
+#: observação do teto, escrita para a sobra (Anulação) e a equivalente do lado do Reforço
+NOTA_TETO_SOBRA = "projeção limitada ao maior mês liquidado (teto): a sobra some se o fornecedor faturar o valor cheio"
+NOTA_TETO_REFORCO = "projeção limitada ao maior mês liquidado (teto): o reforço pode ser maior se o fornecedor faturar o valor cheio"
+
+
+def _formatar_brl(valor: float) -> str:
+    return f"{valor:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
 def faixa_da_sobra(status: object, projetado: float | None, origem_fator: object, sobra: float | None) -> str:
     """Faixa (ver docstring do módulo) de uma NE; sem sobra, `SEM_SOBRA`."""
 
@@ -89,7 +98,7 @@ def _observacoes(linha: pd.Series, faixa: str, sobra: float | None, sobra_cheio:
     if faixa == FAIXA_1:
         notas.append("conferir faturas pendentes de meses já prestados antes de anular")
     if bool(linha.get("limitada_ao_maior_mes", False)):
-        notas.append("projeção limitada ao maior mês liquidado (teto): a sobra some se o fornecedor faturar o valor cheio")
+        notas.append(NOTA_TETO_SOBRA)
     fator = _numero(linha["fator"])
     if linha["origem_fator"] == ORIGEM_EXECUCAO and fator is not None and fator < 0.5:
         notas.append(f"fator muito baixo ({fator:.2f}): conferir valor mensal do cadastro")
@@ -197,6 +206,52 @@ def sugestao_anulacao_por_ne(tabela: pd.DataFrame | None, nes: Iterable[str]) ->
             "observacoes": linha["Observações"],
         })
     return pd.DataFrame(registros, columns=COLUNAS_SUGESTAO)
+
+
+COLUNAS_REFORCO = ["ne_curta", "fornecedor", "saldo", "projetado", "sugestao", "sobra", "observacoes"]
+
+
+def sugestao_reforco_por_ne(tabela: pd.DataFrame | None, nes: Iterable[str]) -> pd.DataFrame:
+    """Sugestão de reforço por NE para o Relatório de Reforço de Empenho (01/12/2026): a FALTA pela projeção,
+    `max(0, despesa projetada até dezembro − saldo do empenho)` — o lado negativo da mesma conta cuja sobra vai para a
+    Anulação (`sugestao_anulacao_por_ne`), sobre a mesma tabela (`sobra_por_ne`): uma NE nunca aparece dos dois lados.
+    Uma linha por NE pedida (`nes`, sem repetir), colunas `COLUNAS_REFORCO`, valor TOTAL da NE.
+
+    `sugestao` zero é conhecido (nada a reforçar; com sobra, a observação aponta a Anulação). Saldo desconhecido, NE sem
+    projeção calculável ou fora da projeção ficam NULOS (nunca 0,00). Só sugere: não altera tabela, projeção nem
+    cadastro."""
+
+    ordem = list(dict.fromkeys(str(ne) for ne in nes))
+    if tabela is None or not ordem:
+        return pd.DataFrame(columns=COLUNAS_REFORCO)
+    por_ne = {str(linha["NE"]): linha for _, linha in tabela.iterrows()}
+    registros = []
+    for ne in ordem:
+        linha = por_ne.get(ne)
+        if linha is None:
+            registros.append({
+                "ne_curta": ne, "fornecedor": None, "saldo": None, "projetado": None, "sugestao": None, "sobra": None,
+                "observacoes": "NE fora da projeção pela execução (sem projeção calculável): sem sugestão.",
+            })
+            continue
+        saldo = _numero(linha["Saldo do empenho"])
+        projetado = _numero(linha[COL_PROJETADO])
+        sugestao = sobra = None
+        if saldo is None or projetado is None:
+            observacoes = "Saldo desconhecido ou sem projeção calculável: sem sugestão."
+        else:
+            falta = projetado - saldo
+            sugestao = round(falta, 2) if falta > TOLERANCIA else 0.0
+            sobra = round(-falta, 2) if -falta > TOLERANCIA else 0.0
+            if sobra > 0:
+                observacoes = f"sobra de R$ {_formatar_brl(sobra)}: ver Anulação"
+            else:
+                observacoes = str(linha["Observações"]).replace(NOTA_TETO_SOBRA, NOTA_TETO_REFORCO)
+        registros.append({
+            "ne_curta": ne, "fornecedor": linha["Fornecedor / programa"], "saldo": saldo, "projetado": projetado,
+            "sugestao": sugestao, "sobra": sobra, "observacoes": observacoes,
+        })
+    return pd.DataFrame(registros, columns=COLUNAS_REFORCO)
 
 
 def resumo_da_sobra(tabela: pd.DataFrame) -> pd.DataFrame:
